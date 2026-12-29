@@ -13,21 +13,8 @@
   <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="stylesheet" href="./styles.css" />
   <style>
-    .auth-screen {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .auth-box {
-      width: 100%;
-      max-width: 400px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 24px;
-    }
+    .auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .auth-box { width: 100%; max-width: 400px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px; padding: 24px; }
     .auth-box h2 { font-size: 1.25rem; margin-bottom: 6px; }
     .auth-box p { font-size: 0.84rem; color: var(--muted); margin-bottom: 16px; }
     .topbar { padding-top: calc(12px + env(safe-area-inset-top)); }
@@ -59,10 +46,10 @@
       </div>
 
       <div id="loginForm">
-        <p>Acesse suas finanças e o estoque da sua casa de qualquer lugar pelo iPhone.</p>
+        <p>Acesse suas finanças e o estoque da sua casa de qualquer lugar.</p>
         <div class="field" style="margin-bottom:10px;">
           <label>E-mail</label>
-          <input class="input" type="email" id="authEmail" placeholder="tfc0390@gmail.com" autocomplete="email" />
+          <input class="input" type="email" id="authEmail" placeholder="seu@email.com" autocomplete="email" />
         </div>
         <div class="field" style="margin-bottom:14px;">
           <label>Senha</label>
@@ -79,7 +66,7 @@
     </div>
   </div>
 
-  <!-- APP PRINCIPAL (visivel apos login) -->
+  <!-- APP PRINCIPAL -->
   <div id="appShell" style="display:none;">
     <header class="topbar">
       <div class="brand">
@@ -91,23 +78,61 @@
       </div>
       <div class="month-picker">
         <input type="month" id="globalMonth" />
+        <button class="btn btn-sm btn-ghost" onclick="openTransferenciaModal()" title="Transferencia">&#8644;</button>
         <button class="btn btn-sm btn-green" onclick="openNovoLancamentoModal()">+ Lançar</button>
         <button class="btn btn-sm btn-ghost" onclick="fazerLogout()" title="Sair">Sair</button>
       </div>
     </header>
 
     <main class="container">
-      <!-- ABA 1: RESUMO -->
+      <div id="errorBanner" class="error-banner">
+        <span id="errorBannerMsg"></span>
+        <button class="btn btn-sm btn-ghost" onclick="hideErrorBanner()">Fechar</button>
+      </div>
+
+      <!-- ABA 1: RESUMO (SALDO GERAL) -->
       <section id="tab-resumo" class="tab-section active">
         <div class="grid-4" id="kpiCards"></div>
+
         <div class="grid-2">
           <div class="card">
             <div class="card-title">
-              <span>Histórico e Projeção (6 meses)</span>
+              <span>Contas no Saldo Geral</span>
+              <button class="btn btn-sm btn-ghost" onclick="switchTab('cadastros')">Gerenciar</button>
+            </div>
+            <div id="contasGeralList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Gastos no Cartão</span>
+              <button class="btn btn-sm btn-ghost" onclick="switchTab('cadastros')">Configurar</button>
+            </div>
+            <div id="cartoesList"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>Contas Separadas (Vale e Terceiros — fora do Saldo Geral)</span></div>
+            <div id="contasSeparadasList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>Maiores Gastos do Mês (Competência)</span></div>
+            <div id="topCategorias"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>Histórico e Projeção (Sem Transferências)</span>
               <span class="badge badge-blue">Nuvem RLS</span>
             </div>
             <div class="timeline-chart" id="timelineChart"></div>
           </div>
+
           <div class="card">
             <div class="card-title">
               <span>Faltando ou Vencendo em Casa</span>
@@ -116,22 +141,12 @@
             <div id="alertasCasa"></div>
           </div>
         </div>
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-title"><span>Contas e Cartão</span></div>
-            <div id="contasList"></div>
-          </div>
-          <div class="card">
-            <div class="card-title"><span>Maiores Gastos do Mês</span></div>
-            <div id="topCategorias"></div>
-          </div>
-        </div>
       </section>
 
-      <!-- ABA 2: FINANCEIRO -->
+      <!-- ABA 2: EXTRATO / FINANCEIRO -->
       <section id="tab-financeiro" class="tab-section">
         <div class="card" style="margin-bottom:14px;">
-          <div class="form-grid" style="margin-bottom:0;">
+          <div class="form-grid" style="margin-bottom:8px;">
             <div class="field">
               <label>Escopo</label>
               <select id="finEscopo" onchange="loadFinanceiro()">
@@ -140,7 +155,37 @@
                 <option value="TODOS">Tudo</option>
               </select>
             </div>
-            <div class="field"><label>Conta</label><select id="finContaFilter" onchange="loadFinanceiro()"></select></div>
+            <div class="field">
+              <label>Filtrar por</label>
+              <select id="finCampoData" onchange="loadFinanceiro()">
+                <option value="compra">Data da Compra</option>
+                <option value="vencimento">Vencimento</option>
+              </select>
+            </div>
+            <div class="field"><label>Conta / Cartão</label><select id="finContaFilter" onchange="loadFinanceiro()"></select></div>
+            <div class="field">
+              <label>Forma</label>
+              <select id="finFormaFilter" onchange="loadFinanceiro()">
+                <option value="">Todas</option>
+                <option value="CREDITO">CREDITO</option>
+                <option value="DEBITO">DEBITO</option>
+                <option value="PIX">PIX</option>
+                <option value="DINHEIRO">DINHEIRO</option>
+                <option value="BOLETO">BOLETO</option>
+                <option value="TRANSFERENCIA">TRANSFERENCIA</option>
+                <option value="AJUSTE">AJUSTE</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Status</label>
+              <select id="finStatusFilter" onchange="loadFinanceiro()">
+                <option value="">Ativos (sem cancelados)</option>
+                <option value="PAGO">PAGO</option>
+                <option value="EM_FATURA">EM_FATURA</option>
+                <option value="PENDENTE">PENDENTE</option>
+                <option value="CANCELADO">CANCELADO</option>
+              </select>
+            </div>
             <div class="field">
               <label>Tipo</label>
               <select id="finTipoFilter" onchange="loadFinanceiro()">
@@ -149,13 +194,95 @@
                 <option value="RECEITA">Receitas</option>
               </select>
             </div>
-            <div class="field"><label>Buscar</label><input class="input" id="finSearch" placeholder="Mercado, salário..." oninput="loadFinanceiro()" /></div>
+            <div class="field" style="grid-column:span 2;"><label>Buscar</label><input class="input" id="finSearch" placeholder="Mercado, salario..." oninput="loadFinanceiro()" /></div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm btn-green" onclick="openNovoLancamentoModal()">+ Novo Lançamento</button>
+            <button class="btn btn-sm btn-ghost" onclick="openTransferenciaModal()">&#8644; Nova Transferência</button>
           </div>
         </div>
         <div id="lancamentosList"></div>
       </section>
 
-      <!-- ABA 3: CASA / ESTOQUE -->
+      <!-- ABA 3: CADASTROS & RECORRENTES -->
+      <section id="tab-cadastros" class="tab-section">
+        <div class="pills" id="cadPills">
+          <button class="pill active" onclick="selectCadMode('contas', this)">Contas e Cartões</button>
+          <button class="pill" onclick="selectCadMode('categorias', this)">Categorias</button>
+          <button class="pill" onclick="selectCadMode('recorrentes', this)">Recorrentes</button>
+        </div>
+
+        <div id="cad-contas">
+          <div class="card">
+            <div class="card-title">
+              <span>Contas Bancárias, Carteiras e Cartões</span>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm btn-green" onclick="openContaModal(null, 'CONTA')">+ Conta</button>
+                <button class="btn btn-sm btn-amber" onclick="openContaModal(null, 'CARTAO')">+ Cartão</button>
+              </div>
+            </div>
+            <p style="font-size:0.8rem; color:var(--muted); margin-bottom:10px;">
+              Confira saldo inicial e data de referência de cada conta. Vale Alimentação e contas de terceiros ficam separados do Saldo Geral por padrão.
+            </p>
+            <div id="cadContasList"></div>
+          </div>
+        </div>
+
+        <div id="cad-categorias" style="display:none;">
+          <div class="card">
+            <div class="card-title">
+              <span>Categorias</span>
+              <button class="btn btn-sm btn-green" onclick="openCategoriaModal(null)">+ Nova Categoria</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Código</th><th>Nome</th><th>Tipo</th><th>Grupo</th><th>Status</th><th>Ações</th></tr></thead>
+                <tbody id="cadCategoriasBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="cad-recorrentes" style="display:none;">
+          <div class="card">
+            <div class="card-title">
+              <span>Recorrentes Mensais</span>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-sm btn-amber" onclick="gerarRecorrentes()">Gerar Próx. 3 Meses</button>
+                <button class="btn btn-sm btn-green" onclick="openRecorrenciaModal(null)">+ Recorrência</button>
+              </div>
+            </div>
+            <div id="cadRecorrentesList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 4: ANALISE -->
+      <section id="tab-analise" class="tab-section">
+        <div class="pills" id="analisePills">
+          <button class="pill active" onclick="selectAnaliseTipo('DESPESA', this)">Despesas (Competência)</button>
+          <button class="pill" onclick="selectAnaliseTipo('RECEITA', this)">Receitas (Competência)</button>
+        </div>
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-title"><span>Gastos por Grupo (Ano)</span><span class="badge badge-blue" id="analiseAnoBadge">2026</span></div>
+          <div id="analiseGruposChart"></div>
+        </div>
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-title"><span>Detalhamento Mês a Mês</span></div>
+          <div class="table-wrap"><table id="analiseMatrizTable"></table></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>Pendentes de Classificação</span><span class="badge badge-amber" id="classificarCount">0</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Data</th><th>Descrição</th><th>Conta</th><th>Valor</th><th>Categoria</th><th>Ações</th></tr></thead>
+              <tbody id="classificarBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 5: CASA / ESTOQUE -->
       <section id="tab-estoque" class="tab-section">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
           <div class="pills" style="margin-bottom:0;" id="localPills">
@@ -173,56 +300,54 @@
         <div class="stock-grid" id="estoqueGrid"></div>
       </section>
 
-      <!-- ABA 4: LISTA DE MERCADO -->
+      <!-- ABA 6: LISTA DE MERCADO -->
       <section id="tab-lista" class="tab-section">
         <div class="card" style="margin-bottom:14px;">
           <div class="card-title">Adicionar item na lista</div>
           <div class="form-grid" style="margin-bottom:8px;">
             <div class="field"><label>Item</label><input class="input" id="listaNome" placeholder="Ex: BANANA PRATA" /></div>
-            <div class="field">
-              <label>Local</label>
-              <select id="listaLocal">
-                <option value="DESPENSA">Despensa</option>
-                <option value="GELADEIRA">Geladeira</option>
-                <option value="FREEZER">Freezer</option>
-                <option value="HIGIENE_LIMPEZA">Higiene / Limpeza</option>
-              </select>
-            </div>
+            <div class="field"><label>Local</label><select id="listaLocal"><option value="DESPENSA">Despensa</option><option value="GELADEIRA">Geladeira</option><option value="FREEZER">Freezer</option><option value="HIGIENE_LIMPEZA">Higiene / Limpeza</option></select></div>
             <div class="field"><label>Qtd</label><input class="input" id="listaQtd" type="number" step="0.1" value="1" /></div>
             <div class="field"><label>Preço Est. (R$)</label><input class="input" id="listaPreco" type="number" step="0.01" value="0" /></div>
           </div>
           <button class="btn btn-sm" onclick="addListaItem()">+ Adicionar à Lista</button>
         </div>
         <div class="card">
-          <div class="card-title">
-            <span>Lista de Mercado</span>
-            <span id="listaResumo" class="badge badge-amber">0 itens</span>
-          </div>
+          <div class="card-title"><span>Lista de Mercado</span><span id="listaResumo" class="badge badge-amber">0 itens</span></div>
           <div id="listaItems"></div>
-          <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
-            <div class="field" style="flex:1; min-width:160px;"><label>Conta</label><select id="listaContaFinalizar"></select></div>
-            <div class="field" style="flex:1; min-width:160px;"><label>Mercado</label><input class="input" id="listaEstabelecimento" value="SUPERMERCADO" /></div>
-            <button class="btn btn-green" onclick="finalizarListaCompras()">Finalizar Compra Marcada</button>
+          <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);" class="form-grid">
+            <div class="field">
+              <label>Forma de Pagamento *</label>
+              <select id="listaForma" onchange="syncContaCartaoSelect('listaForma', 'listaContaFinalizar', 'listaContaLabel')">
+                <option value="DEBITO">DEBITO</option>
+                <option value="PIX">PIX</option>
+                <option value="CREDITO">CREDITO</option>
+                <option value="DINHEIRO">DINHEIRO</option>
+                <option value="BOLETO">BOLETO</option>
+              </select>
+            </div>
+            <div class="field"><label id="listaContaLabel">Conta *</label><select id="listaContaFinalizar"></select></div>
+            <div class="field"><label>Mercado</label><input class="input" id="listaEstabelecimento" value="SUPERMERCADO" /></div>
+            <div class="field" style="display:flex; align-items:flex-end;">
+              <button class="btn btn-green" style="width:100%;" onclick="finalizarListaCompras()">Finalizar Compra</button>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- ABA 5: IMPORTAR NO IPHONE (FOTO OCR + CSV) -->
+      <!-- ABA 7: NOTA FISCAL -->
       <section id="tab-importar" class="tab-section">
         <div class="card">
           <div class="card-title">Ler Foto da Nota Fiscal no iPhone (OCR Grátis no Celular)</div>
           <div class="dropzone">
-            <p style="margin-bottom:10px; color:var(--muted); font-size:0.86rem;">
-              Tire foto do cupom fiscal direto pela câmera do iPhone. O OCR roda no próprio navegador sem pagar nenhuma API.
-            </p>
+            <p style="margin-bottom:10px; color:var(--muted); font-size:0.86rem;">Tire foto do cupom fiscal direto pela câmera do iPhone.</p>
             <input type="file" id="notaFileInput" accept="image/*" capture="environment" style="display:none;" onchange="lerFotoNoNavegador()" />
             <button class="btn btn-green" onclick="document.getElementById('notaFileInput').click()">Tirar Foto do Cupom</button>
           </div>
-
           <div class="form-grid">
             <div class="field" style="grid-column: span 2;">
-              <label>Ou cole o texto do cupom / itens (ex: ARROZ 5KG 1 UN x 24,90)</label>
-              <textarea class="input" id="notaTextoLivre" rows="3" placeholder="SUPERMERCADO&#10;ARROZ 5KG 1 UN x 24,90&#10;BANANA PRATA 1,5 KG x 6,00"></textarea>
+              <label>Ou cole o texto do cupom / itens</label>
+              <textarea class="input" id="notaTextoLivre" rows="3" placeholder="SUPERMERCADO&#10;ARROZ 5KG 1 UN x 24,90"></textarea>
             </div>
             <div class="field" style="display:flex; align-items:flex-end;">
               <button class="btn btn-ghost" style="width:100%;" onclick="extrairTextoNota()">Extrair Itens</button>
@@ -236,8 +361,18 @@
             </div>
             <div class="form-grid">
               <div class="field"><label>Descrição</label><input class="input" id="notaDesc" /></div>
-              <div class="field"><label>Data</label><input class="input" type="date" id="notaData" /></div>
-              <div class="field"><label>Conta</label><select id="notaConta"></select></div>
+              <div class="field"><label>Data da Compra</label><input class="input" type="date" id="notaData" /></div>
+              <div class="field">
+                <label>Forma de Pagamento *</label>
+                <select id="notaForma" onchange="syncContaCartaoSelect('notaForma', 'notaConta', 'notaContaLabel')">
+                  <option value="DEBITO">DEBITO</option>
+                  <option value="PIX">PIX</option>
+                  <option value="CREDITO">CREDITO</option>
+                  <option value="DINHEIRO">DINHEIRO</option>
+                  <option value="BOLETO">BOLETO</option>
+                </select>
+              </div>
+              <div class="field"><label id="notaContaLabel">Conta *</label><select id="notaConta"></select></div>
               <div class="field"><label>Total (R$)</label><input class="input" type="number" step="0.01" id="notaTotal" /></div>
             </div>
             <div class="table-wrap">
@@ -247,7 +382,7 @@
               </table>
             </div>
             <div style="margin-top:12px; display:flex; justify-content:flex-end;">
-              <button class="btn btn-green" onclick="confirmarNotaCloud()">Salvar Despesa + Abastecer Estoque</button>
+              <button class="btn btn-green" onclick="confirmarNotaCloud()">Salvar Despesa + Estoque</button>
             </div>
           </div>
         </div>
@@ -256,29 +391,158 @@
 
     <nav class="bottom-nav">
       <button class="nav-btn active" data-tab="resumo" onclick="switchTab('resumo')"><span class="ico">&#128202;</span><span>Resumo</span></button>
-      <button class="nav-btn" data-tab="financeiro" onclick="switchTab('financeiro')"><span class="ico">&#128179;</span><span>Financeiro</span></button>
+      <button class="nav-btn" data-tab="financeiro" onclick="switchTab('financeiro')"><span class="ico">&#128179;</span><span>Extrato</span></button>
+      <button class="nav-btn" data-tab="cadastros" onclick="switchTab('cadastros')"><span class="ico">&#9881;&#65039;</span><span>Cadastros</span></button>
+      <button class="nav-btn" data-tab="analise" onclick="switchTab('analise')"><span class="ico">&#128200;</span><span>Análise</span></button>
       <button class="nav-btn" data-tab="estoque" onclick="switchTab('estoque')"><span class="ico">&#129472;</span><span>Casa</span></button>
       <button class="nav-btn" data-tab="lista" onclick="switchTab('lista')"><span class="ico">&#128722;</span><span>Mercado</span></button>
       <button class="nav-btn" data-tab="importar" onclick="switchTab('importar')"><span class="ico">&#128247;</span><span>Nota</span></button>
     </nav>
   </div>
 
-  <!-- MODAL LANCAMENTO -->
+  <!-- MODAL NOVO / EDITAR LANCAMENTO -->
   <div class="modal-backdrop" id="modalLancamento">
     <div class="modal">
-      <div class="modal-head"><h3>Novo Lançamento</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalLancamento')">Fechar</button></div>
-      <div class="form-grid">
-        <div class="field"><label>Tipo</label><select id="mlTipo" onchange="renderModalCategorias()"><option value="DESPESA">Despesa</option><option value="RECEITA">Receita</option></select></div>
-        <div class="field"><label>Categoria</label><select id="mlCategoria"></select></div>
-        <div class="field"><label>Conta</label><select id="mlConta"></select></div>
-        <div class="field"><label>Data</label><input class="input" type="date" id="mlData" /></div>
-        <div class="field"><label>Vencimento</label><input class="input" type="date" id="mlVenc" /></div>
-        <div class="field"><label>Valor Total (R$)</label><input class="input" type="number" step="0.01" id="mlValor" /></div>
-        <div class="field"><label>Parcelas</label><input class="input" type="number" min="1" max="72" value="1" id="mlParcelas" /></div>
-        <div class="field"><label>Status</label><select id="mlStatus"><option value="PAGO">Pago</option><option value="PENDENTE">Pendente</option></select></div>
+      <div class="modal-head">
+        <h3 id="mlTitle">Novo Lançamento</h3>
+        <button class="btn btn-sm btn-ghost" onclick="closeModal('modalLancamento')">Fechar</button>
       </div>
-      <div class="field" style="margin-bottom:10px;"><label>Descrição</label><input class="input" id="mlDesc" /></div>
-      <button class="btn btn-green" style="width:100%;" onclick="salvarNovoLancamento()">Salvar</button>
+      <input type="hidden" id="mlId" />
+      <div class="form-grid">
+        <div class="field"><label>Tipo *</label><select id="mlTipo" onchange="renderModalCategorias()"><option value="DESPESA">DESPESA</option><option value="RECEITA">RECEITA</option></select></div>
+        <div class="field">
+          <label>Forma de Pagamento *</label>
+          <select id="mlForma" onchange="onChangeModalForma()">
+            <option value="DEBITO">DEBITO</option>
+            <option value="PIX">PIX</option>
+            <option value="CREDITO">CREDITO</option>
+            <option value="DINHEIRO">DINHEIRO</option>
+            <option value="BOLETO">BOLETO</option>
+            <option value="AJUSTE">AJUSTE</option>
+          </select>
+        </div>
+        <div class="field"><label id="mlContaLabel">Conta *</label><select id="mlConta" onchange="onChangeModalDatasOuConta()"></select></div>
+        <div class="field"><label>Categoria</label><select id="mlCategoria"></select></div>
+        <div class="field"><label>Data Compra *</label><input class="input" type="date" id="mlDataCompra" onchange="onChangeModalDatasOuConta()" /></div>
+        <div class="field"><label>Vencimento *</label><input class="input" type="date" id="mlVenc" /></div>
+        <div class="field" id="mlDataPagWrap"><label>Data Pagamento</label><input class="input" type="date" id="mlDataPag" /></div>
+        <div class="field"><label id="mlValorLabel">Valor Total (R$) *</label><input class="input" type="number" step="0.01" id="mlValor" oninput="renderParcelasPreview()" /></div>
+        <div class="field" id="mlParcelasWrap"><label>Parcelas</label><input class="input" type="number" min="1" max="72" value="1" id="mlParcelas" oninput="renderParcelasPreview()" /></div>
+        <div class="field">
+          <label>Status *</label>
+          <select id="mlStatus" onchange="onChangeModalStatus()">
+            <option value="PAGO">PAGO</option>
+            <option value="EM_FATURA">EM_FATURA</option>
+            <option value="PENDENTE">PENDENTE</option>
+            <option value="CANCELADO">CANCELADO</option>
+          </select>
+        </div>
+      </div>
+      <div id="mlParcelasPreview" style="font-size:0.78rem; color:var(--amber); margin-bottom:10px; display:none;"></div>
+      <div class="field" style="margin-bottom:10px;"><label>Descrição * (MAIÚSCULAS sem acento)</label><input class="input" id="mlDesc" /></div>
+      <div class="field" style="margin-bottom:10px;"><label>Observações</label><input class="input" id="mlObs" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarLancamentoModal()">Salvar</button>
+      <div id="mlHistoricoBox" style="display:none; margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
+        <div class="card-title"><span>Histórico de Alterações</span></div>
+        <div id="mlHistoricoList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL TRANSFERENCIA -->
+  <div class="modal-backdrop" id="modalTransferencia">
+    <div class="modal">
+      <div class="modal-head"><h3>&#8644; Nova Transferência (2 Pernas Ligadas)</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalTransferencia')">Fechar</button></div>
+      <p style="font-size:0.8rem; color:var(--muted); margin-bottom:12px;">Cria saída na origem e entrada no destino ligadas por <code>transferencia_id</code>. Fora do gasto do mês e dos gráficos.</p>
+      <div class="form-grid">
+        <div class="field"><label>Conta de Origem *</label><select id="trOrigem"></select></div>
+        <div class="field"><label>Conta / Cartão Destino *</label><select id="trDestino"></select></div>
+        <div class="field"><label>Valor (R$) *</label><input class="input" type="number" step="0.01" id="trValor" /></div>
+        <div class="field"><label>Data *</label><input class="input" type="date" id="trData" /></div>
+      </div>
+      <div class="field" style="margin-bottom:10px;"><label>Descrição</label><input class="input" id="trDesc" placeholder="Ex: PORTABILIDADE SALARIO" /></div>
+      <div class="field" style="margin-bottom:12px;"><label>Observações</label><input class="input" id="trObs" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarTransferencia()">Confirmar Transferência</button>
+    </div>
+  </div>
+
+  <!-- MODAL EXCLUSAO COM IMPACTO -->
+  <div class="modal-backdrop" id="modalExcluir">
+    <div class="modal">
+      <div class="modal-head"><h3>Confirmar Exclusão</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalExcluir')">Cancelar</button></div>
+      <input type="hidden" id="exLancId" />
+      <div id="exImpactoBody" class="impact-box"></div>
+      <div id="exParWrap" class="chk-row" style="display:none;"><input type="checkbox" id="exExcluirPar" checked /><label for="exExcluirPar">Excluir também a outra perna desta transferência</label></div>
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <button class="btn btn-ghost" style="flex:1;" onclick="closeModal('modalExcluir')">Voltar</button>
+        <button class="btn btn-red" style="flex:1;" onclick="confirmarExclusaoLanc()">Confirmar Exclusão</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CONTA / CARTAO -->
+  <div class="modal-backdrop" id="modalConta">
+    <div class="modal">
+      <div class="modal-head"><h3 id="mcTitulo">Cadastrar Conta / Cartão</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalConta')">Fechar</button></div>
+      <input type="hidden" id="mcId" />
+      <div class="form-grid">
+        <div class="field" style="grid-column:span 2;"><label>Nome *</label><input class="input" id="mcNome" placeholder="Ex: ITAU_CONTA_CORRENTE" /></div>
+        <div class="field"><label>Tipo *</label><select id="mcTipo" onchange="onChangeContaTipoModal()"><option value="CONTA">CONTA</option><option value="CARTAO">CARTAO</option></select></div>
+        <div class="field"><label>Banco / Emissor</label><input class="input" id="mcBanco" /></div>
+        <div class="field" id="mcSubtipoWrap"><label>Subtipo</label><select id="mcSubtipo"><option value="CORRENTE">CORRENTE</option><option value="SALARIO">SALARIO</option><option value="APLICACAO">APLICACAO</option><option value="VALE">VALE</option><option value="CARTEIRA_DIGITAL">CARTEIRA_DIGITAL</option></select></div>
+        <div class="field"><label>Titular</label><input class="input" id="mcTitular" value="PROPRIO" /></div>
+        <div class="field" id="mcFinalidadeWrap"><label>Papel / Finalidade</label><select id="mcFinalidade"><option value="CONTA_PRINCIPAL_PAGADORA">CONTA PRINCIPAL PAGADORA</option><option value="RECEBIMENTO_SALARIO">RECEBIMENTO DE SALARIO</option><option value="OUTRAS_RENDAS">OUTRAS RENDAS</option><option value="RESERVA_PROTECAO">RESERVA / PROTECAO</option><option value="BENEFICIO">BENEFICIO (VALE)</option><option value="TERCEIRO">CONTA DE TERCEIRO</option></select></div>
+        <div class="field" id="mcSaldoWrap"><label>Saldo Inicial (R$)</label><input class="input" type="number" step="0.01" id="mcSaldo" value="0" /></div>
+        <div class="field" id="mcSaldoDataWrap"><label>Data do Saldo Inicial</label><input class="input" type="date" id="mcSaldoData" /></div>
+        <div class="field" id="mcLimiteWrap"><label>Limite do Cartão (R$)</label><input class="input" type="number" step="0.01" id="mcLimite" value="0" /></div>
+        <div class="field" id="mcFechWrap"><label>Dia Fechamento</label><input class="input" type="number" min="1" max="31" id="mcFech" /></div>
+        <div class="field" id="mcVencWrap"><label>Dia Vencimento</label><input class="input" type="number" min="1" max="31" id="mcVenc" /></div>
+        <div class="field" id="mcContaPagWrap"><label>Conta Padrão Pagamento</label><select id="mcContaPag"></select></div>
+        <div class="field" id="mcAnuidadeWrap"><label>Anuidade (R$/ano)</label><input class="input" type="number" step="0.01" id="mcAnuidade" value="0" /></div>
+      </div>
+      <div class="chk-row" id="mcEntraGeralWrap"><input type="checkbox" id="mcEntraGeral" checked /><label for="mcEntraGeral">Entra no Saldo Geral</label></div>
+      <div class="chk-row"><input type="checkbox" id="mcTerceiro" /><label for="mcTerceiro">Conta de terceiro</label></div>
+      <div class="chk-row"><input type="checkbox" id="mcAtivo" checked /><label for="mcAtivo">Ativa</label></div>
+      <div class="field" style="margin:8px 0 12px;"><label>Observações</label><input class="input" id="mcObs" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarContaModal()">Salvar Conta / Cartão</button>
+    </div>
+  </div>
+
+  <!-- MODAL CATEGORIA -->
+  <div class="modal-backdrop" id="modalCategoria">
+    <div class="modal">
+      <div class="modal-head"><h3 id="mcatTitle">Nova Categoria</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalCategoria')">Fechar</button></div>
+      <input type="hidden" id="mcatId" />
+      <div class="form-grid">
+        <div class="field" style="grid-column:span 2;"><label>Nome *</label><input class="input" id="mcatNome" /></div>
+        <div class="field"><label>Tipo *</label><select id="mcatTipo"><option value="DESPESA">DESPESA</option><option value="RECEITA">RECEITA</option></select></div>
+        <div class="field"><label>Grupo *</label><input class="input" id="mcatGrupo" /></div>
+      </div>
+      <div class="chk-row"><input type="checkbox" id="mcatAtivo" checked /><label for="mcatAtivo">Ativa</label></div>
+      <div class="field" style="margin:8px 0 12px;"><label>Observações</label><input class="input" id="mcatObs" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarCategoriaModal()">Salvar Categoria</button>
+    </div>
+  </div>
+
+  <!-- MODAL RECORRENCIA -->
+  <div class="modal-backdrop" id="modalRecorrencia">
+    <div class="modal">
+      <div class="modal-head"><h3 id="mrecTitle">Nova Recorrência</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalRecorrencia')">Fechar</button></div>
+      <input type="hidden" id="mrecId" />
+      <div class="form-grid">
+        <div class="field" style="grid-column:span 2;"><label>Descrição *</label><input class="input" id="mrecDesc" /></div>
+        <div class="field"><label>Tipo *</label><select id="mrecTipo" onchange="renderRecCategorias()"><option value="DESPESA">DESPESA</option><option value="RECEITA">RECEITA</option></select></div>
+        <div class="field"><label>Forma *</label><select id="mrecForma" onchange="syncContaCartaoSelect('mrecForma', 'mrecConta', 'mrecContaLabel')"><option value="DEBITO">DEBITO</option><option value="PIX">PIX</option><option value="BOLETO">BOLETO</option><option value="CREDITO">CREDITO</option><option value="DINHEIRO">DINHEIRO</option></select></div>
+        <div class="field"><label id="mrecContaLabel">Conta *</label><select id="mrecConta"></select></div>
+        <div class="field"><label>Categoria</label><select id="mrecCategoria"></select></div>
+        <div class="field"><label>Valor (R$) *</label><input class="input" type="number" step="0.01" id="mrecValor" /></div>
+        <div class="field"><label>Dia Vencimento *</label><input class="input" type="number" min="1" max="31" id="mrecDia" value="10" /></div>
+        <div class="field"><label>Data Início *</label><input class="input" type="date" id="mrecInicio" /></div>
+        <div class="field"><label>Data Fim</label><input class="input" type="date" id="mrecFim" /></div>
+      </div>
+      <div class="chk-row"><input type="checkbox" id="mrecAtivo" checked /><label for="mrecAtivo">Ativa</label></div>
+      <div class="field" style="margin:8px 0 12px;"><label>Observações</label><input class="input" id="mrecObs" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarRecorrenciaModal()">Salvar Recorrência</button>
     </div>
   </div>
 
@@ -290,7 +554,7 @@
       <div class="form-grid">
         <div class="field" style="grid-column:span 2;"><label>Produto</label><input class="input" id="meNome" /></div>
         <div class="field"><label>Local</label><select id="meLocal"><option value="GELADEIRA">Geladeira</option><option value="FREEZER">Freezer</option><option value="DESPENSA">Despensa</option><option value="HIGIENE_LIMPEZA">Higiene / Limpeza</option></select></div>
-        <div class="field"><label>Unidade</label><select id="meUn"><option value="UN">UN</option><option value="KG">KG</option><option value="L">L</option><option value="PCT">PCT</option><option value="DZ">DZ</option></select></div>
+        <div class="field"><label>Unidade</label><select id="meUn"><option value="UN">UN</option><option value="KG">KG</option><option value="G">G</option><option value="L">L</option><option value="ML">ML</option><option value="PCT">PCT</option><option value="CX">CX</option><option value="DZ">DZ</option></select></div>
         <div class="field"><label>Qtd Atual</label><input class="input" type="number" step="0.1" id="meQtd" value="1" /></div>
         <div class="field"><label>Mínimo</label><input class="input" type="number" step="0.1" id="meMin" value="1" /></div>
         <div class="field"><label>Últ. Preço (R$)</label><input class="input" type="number" step="0.01" id="mePreco" value="0" /></div>

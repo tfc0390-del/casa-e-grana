@@ -1,48 +1,131 @@
 let sb = null;
 const state = {
   user: null,
+  hoje: new Date().toISOString().slice(0, 10),
   contas: [],
   categorias: [],
-  lancamentos: [],
+  recorrencias: [],
+  lancamentosCache: [],
   localEstoque: 'TODOS',
+  analiseTipo: 'DESPESA',
   notaItens: []
 };
 
 const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtDate = (iso) => {
   if (!iso) return '-';
-  const [y, m, d] = iso.slice(0, 10).split('-');
+  const [y, m, d] = String(iso).slice(0, 10).split('-');
   return `${d}/${m}/${y}`;
 };
-const norm = (s = '') => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-const localLabel = (l) => ({ GELADEIRA: 'Geladeira', FREEZER: 'Freezer', DESPENSA: 'Despensa', HIGIENE_LIMPEZA: 'Higiene / Limpeza' }[l] || l);
+const norm = (s = '') =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ç/gi, 'c')
+    .toUpperCase()
+    .trim();
+
+const escHtml = (s = '') =>
+  String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const localLabel = (l) => ({
+  GELADEIRA: 'Geladeira',
+  FREEZER: 'Freezer',
+  DESPENSA: 'Despensa',
+  HIGIENE_LIMPEZA: 'Higiene / Limpeza'
+}[l] || l);
+
+const finalidadeLabel = (f) => ({
+  CONTA_PRINCIPAL_PAGADORA: 'Conta principal pagadora',
+  RECEBIMENTO_SALARIO: 'Recebimento de salario',
+  OUTRAS_RENDAS: 'Outras rendas',
+  RESERVA_PROTECAO: 'Reserva / protecao',
+  BENEFICIO: 'Beneficio (Vale)',
+  TERCEIRO: 'Conta de terceiro',
+  CARTAO_CREDITO: 'Cartao de credito'
+}[f] || f);
+
+function showErrorBanner(msg) {
+  const b = document.getElementById('errorBanner');
+  if (b) {
+    document.getElementById('errorBannerMsg').textContent = `Erro Supabase: ${msg}`;
+    b.classList.add('show');
+  }
+  toast(msg, true);
+}
+
+function hideErrorBanner() {
+  const b = document.getElementById('errorBanner');
+  if (b) b.classList.remove('show');
+}
 
 function toast(msg, isError = false) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.className = `toast show ${isError ? 'error' : ''}`;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = 'toast'; }, 3600);
+  toast._t = setTimeout(() => { el.className = 'toast'; }, 4200);
+}
+
+// Wrapper obrigatorio: erros do Supabase SEMPRE visiveis, nunca tela vazia silenciosa
+async function sbExec(promise, context = '') {
+  const { data, error } = await promise;
+  if (error) {
+    const msg = `${context ? `${context}: ` : ''}${error.message || JSON.stringify(error)}`;
+    showErrorBanner(msg);
+    throw new Error(msg);
+  }
+  return data;
 }
 
 function addMonths(isoDate, n) {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(y, (m - 1) + n, d || 1);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  const tm = (m - 1) + n;
+  const ty = y + Math.floor(tm / 12);
+  const nm = ((tm % 12) + 12) % 12;
+  const last = new Date(ty, nm + 1, 0).getDate();
+  return `${ty}-${String(nm + 1).padStart(2, '0')}-${String(Math.min(d || 1, last)).padStart(2, '0')}`;
+}
+
+function calcPrimeiroVencCartao(dataCompra, diaFech, diaVenc) {
+  if (!dataCompra || !diaFech || !diaVenc) return dataCompra;
+  const [y, m, d] = dataCompra.split('-').map(Number);
+  let add = d > Number(diaFech) ? 1 : 0;
+  if (Number(diaVenc) <= Number(diaFech)) add += 1;
+  const base = addMonths(`${y}-${String(m).padStart(2, '0')}-01`, add);
+  const [vy, vm] = base.split('-').map(Number);
+  const last = new Date(vy, vm, 0).getDate();
+  return `${vy}-${String(vm).padStart(2, '0')}-${String(Math.min(Number(diaVenc), last)).padStart(2, '0')}`;
+}
+
+function splitParcelasExatas(valorTotal, qtd) {
+  const totalCents = Math.round(Number(valorTotal || 0) * 100);
+  const base = Math.floor(totalCents / qtd);
+  const resto = totalCents - (base * qtd);
+  const arr = [];
+  for (let i = 1; i <= qtd; i++) {
+    arr.push(+((i === qtd ? base + resto : base) / 100).toFixed(2));
+  }
+  return arr;
 }
 
 function getSelectedMonth() {
-  return document.getElementById('globalMonth').value || new Date().toISOString().slice(0, 7);
+  return document.getElementById('globalMonth').value || state.hoje.slice(0, 7);
 }
 
 function guessLocal(nome) {
   const n = norm(nome);
-  if (['PAPEL', 'SABONETE', 'SHAMPOO', 'DETERGENTE', 'SABAO', 'AMACIANTE', 'DESINFETANTE', 'CREME DENTAL', 'DESODORANTE'].some(k => n.includes(k))) return 'HIGIENE_LIMPEZA';
-  if (['CONGELAD', 'FRANGO', 'CARNE', 'PATINHO', 'ACEM', 'LINGUICA', 'PEIXE', 'SORVETE', 'HAMBURGUER', 'POLPA'].some(k => n.includes(k))) return 'FREEZER';
-  if (['LEITE', 'QUEIJO', 'OVO', 'TOMATE', 'ALFACE', 'BANANA', 'MACA', 'SUCO', 'REFRIGERANTE', 'COCA', 'MANTEIGA', 'IOGURTE', 'PRESUNTO'].some(k => n.includes(k))) return 'GELADEIRA';
+  if (['PAPEL', 'SABONETE', 'SHAMPOO', 'DETERGENTE', 'SABAO', 'AMACIANTE', 'DESINFETANTE', 'CREME DENTAL', 'DESODORANTE'].some((k) => n.includes(k))) return 'HIGIENE_LIMPEZA';
+  if (['CONGELAD', 'FRANGO', 'CARNE', 'PATINHO', 'ACEM', 'LINGUICA', 'PEIXE', 'SORVETE', 'HAMBURGUER', 'POLPA'].some((k) => n.includes(k))) return 'FREEZER';
+  if (['LEITE', 'QUEIJO', 'OVO', 'TOMATE', 'ALFACE', 'BANANA', 'MACA', 'SUCO', 'REFRIGERANTE', 'COCA', 'MANTEIGA', 'IOGURTE', 'PRESUNTO'].some((k) => n.includes(k))) return 'GELADEIRA';
   return 'DESPENSA';
 }
 
+// === AUTH / SUPABASE CLIENT ===
 function initSupabaseClient() {
   const url = (window.CASA_GRANA_CONFIG?.SUPABASE_URL || localStorage.getItem('cg_sb_url') || '').trim();
   const key = (window.CASA_GRANA_CONFIG?.SUPABASE_ANON_KEY || localStorage.getItem('cg_sb_key') || '').trim();
@@ -71,7 +154,7 @@ function salvarConfigSupabase() {
   localStorage.setItem('cg_sb_key', key);
   initSupabaseClient();
   document.getElementById('cfgBox').style.display = 'none';
-  toast('Supabase conectado! Agora faça login ou crie sua conta.');
+  toast('Supabase conectado! Faça login ou crie sua conta.');
 }
 
 async function fazerLogin() {
@@ -90,11 +173,8 @@ async function criarConta() {
   if (!email || password.length < 6) return toast('Informe e-mail válido e senha com 6+ caracteres.', true);
   const { data, error } = await sb.auth.signUp({ email, password });
   if (error) return toast(error.message, true);
-  if (data.session) {
-    onAuthenticated(data.user);
-  } else {
-    toast('Conta criada! Verifique seu e-mail para confirmar e depois clique em Entrar.');
-  }
+  if (data.session) onAuthenticated(data.user);
+  else toast('Conta criada! Verifique seu e-mail e depois clique em Entrar.');
 }
 
 async function fazerLogout() {
@@ -106,274 +186,869 @@ async function fazerLogout() {
 
 async function onAuthenticated(user) {
   state.user = user;
+  hideErrorBanner();
   document.getElementById('authScreen').style.display = 'none';
   document.getElementById('appShell').style.display = 'block';
   document.getElementById('userEmailLabel').textContent = user.email;
 
   const gm = document.getElementById('globalMonth');
-  if (!gm.value) gm.value = new Date().toISOString().slice(0, 7);
+  if (!gm.value) gm.value = state.hoje.slice(0, 7);
 
-  await loadBaseData();
-  await loadDashboard();
+  try {
+    await loadBaseData();
+    await loadDashboard();
+  } catch (_) {}
 }
 
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
 function switchTab(name) {
-  document.querySelectorAll('.tab-section').forEach(s => s.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-section').forEach((s) => s.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
   document.getElementById(`tab-${name}`).classList.add('active');
   document.querySelector(`.nav-btn[data-tab="${name}"]`).classList.add('active');
   if (name === 'resumo') loadDashboard();
   if (name === 'financeiro') loadFinanceiro();
+  if (name === 'cadastros') loadCadastros();
+  if (name === 'analise') loadAnalise();
   if (name === 'estoque') loadEstoque();
   if (name === 'lista') loadListaCompras();
 }
 
+function buildContasOptgroupHtml(includeAll = false, onlyType = null) {
+  const ativas = state.contas.filter((c) => c.ativo);
+  const contas = ativas.filter((c) => c.tipo === 'CONTA');
+  const cartoes = ativas.filter((c) => c.tipo === 'CARTAO');
+  if (onlyType === 'CONTA') return contas.map((c) => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
+  if (onlyType === 'CARTAO') return cartoes.map((c) => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
+  let html = includeAll ? '<option value="">Todas as contas e cartões</option>' : '';
+  if (contas.length) html += `<optgroup label="Contas">${contas.map((c) => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('')}</optgroup>`;
+  if (cartoes.length) html += `<optgroup label="Cartões de Crédito">${cartoes.map((c) => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('')}</optgroup>`;
+  return html;
+}
+
+function syncContaCartaoSelect(formaElId, selectElId, labelElId, selectedId = null) {
+  const forma = document.getElementById(formaElId).value;
+  const sel = document.getElementById(selectElId);
+  const lbl = labelElId ? document.getElementById(labelElId) : null;
+  const needCard = forma === 'CREDITO';
+  sel.innerHTML = buildContasOptgroupHtml(false, needCard ? 'CARTAO' : 'CONTA');
+  if (lbl) lbl.textContent = needCard ? 'Cartão de Crédito *' : 'Conta *';
+  if (selectedId) {
+    sel.value = String(selectedId);
+  } else if (!needCard) {
+    const princ = state.contas.find((c) => c.ativo && c.tipo === 'CONTA' && c.finalidade === 'CONTA_PRINCIPAL_PAGADORA');
+    if (princ) sel.value = String(princ.id);
+  }
+}
+
+function refreshAllAccountSelects() {
+  const curFilter = document.getElementById('finContaFilter').value;
+  document.getElementById('finContaFilter').innerHTML = buildContasOptgroupHtml(true);
+  if (curFilter) document.getElementById('finContaFilter').value = curFilter;
+
+  syncContaCartaoSelect('listaForma', 'listaContaFinalizar', 'listaContaLabel');
+  syncContaCartaoSelect('notaForma', 'notaConta', 'notaContaLabel');
+  document.getElementById('mcContaPag').innerHTML = `<option value="">Nenhuma</option>${buildContasOptgroupHtml(false, 'CONTA')}`;
+}
+
 async function loadBaseData() {
-  const [{ data: contas }, { data: categorias }] = await Promise.all([
-    sb.from('contas').select('*').eq('ativo', true).order('id'),
-    sb.from('categorias').select('*').eq('ativo', true).order('tipo').order('nome')
+  const [contas, categorias] = await Promise.all([
+    sbExec(sb.from('contas').select('*').order('ativo', { ascending: false }).order('tipo').order('id'), 'Carregar contas'),
+    sbExec(sb.from('categorias').select('*').order('ativo', { ascending: false }).order('tipo').order('grupo').order('nome'), 'Carregar categorias')
   ]);
   state.contas = contas || [];
   state.categorias = categorias || [];
-
-  const opts = state.contas.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
-  document.getElementById('finContaFilter').innerHTML = `<option value="">Todas</option>${opts}`;
-  document.getElementById('mlConta').innerHTML = opts;
-  document.getElementById('listaContaFinalizar').innerHTML = opts;
-  document.getElementById('notaConta').innerHTML = opts;
+  refreshAllAccountSelects();
   renderModalCategorias();
 }
 
-function renderModalCategorias() {
+function renderModalCategorias(selectedId = null) {
   const tipo = document.getElementById('mlTipo').value;
-  document.getElementById('mlCategoria').innerHTML = state.categorias
-    .filter(c => c.tipo === tipo)
-    .map(c => `<option value="${c.id}">${c.nome}</option>`)
-    .join('');
+  document.getElementById('mlCategoria').innerHTML = '<option value="">Sem categoria</option>' +
+    state.categorias
+      .filter((c) => c.ativo && c.tipo === tipo)
+      .map((c) => `<option value="${c.id}">${escHtml(c.nome)} (${escHtml(c.grupo)})</option>`)
+      .join('');
+  if (selectedId) document.getElementById('mlCategoria').value = String(selectedId);
 }
 
+// === RESUMO (via RPC get_dashboard_resumo -> sem limite de 1000 linhas!) ===
 async function loadDashboard() {
   const mes = getSelectedMonth();
-  const ano = mes.slice(0, 4);
-  const { data: lancs } = await sb
-    .from('lancamentos')
-    .select('*, lancamento_itens(*)')
-    .order('data_vencimento', { ascending: false });
-  state.lancamentos = lancs || [];
+  const d = await sbExec(sb.rpc('get_dashboard_resumo', { p_mes: mes }), 'Carregar resumo');
+  state.hoje = d.hoje || state.hoje;
+  state.contas = d.contas || [];
+  refreshAllAccountSelects();
 
-  const contasCalc = state.contas.map(c => {
-    const daConta = state.lancamentos.filter(l => l.conta_id === c.id);
-    if (c.tipo === 'CONTA') {
-      const rec = daConta.filter(l => l.tipo === 'RECEITA' && l.status === 'PAGO').reduce((a, l) => a + Number(l.valor_parcela), 0);
-      const desp = daConta.filter(l => l.tipo === 'DESPESA' && l.status === 'PAGO').reduce((a, l) => a + Number(l.valor_parcela), 0);
-      return { ...c, saldo_atual: Number(c.saldo_inicial || 0) + rec - desp };
-    }
-    const pends = daConta.filter(l => l.status === 'PENDENTE');
-    const vencs = pends.map(l => l.data_vencimento).filter(Boolean).sort();
-    const prox = vencs[0] || null;
-    let fatAtual = 0;
-    let parcFut = 0;
-    if (prox) {
-      const fDesp = pends.filter(l => l.tipo === 'DESPESA' && l.data_vencimento === prox).reduce((a, l) => a + Number(l.valor_parcela), 0);
-      const fRec = pends.filter(l => l.tipo === 'RECEITA' && l.data_vencimento === prox).reduce((a, l) => a + Number(l.valor_parcela), 0);
-      fatAtual = +(fDesp - fRec).toFixed(2);
-      parcFut = +pends.filter(l => l.tipo === 'DESPESA' && l.data_vencimento > prox).reduce((a, l) => a + Number(l.valor_parcela), 0).toFixed(2);
-    }
-    const usado = +(fatAtual + parcFut).toFixed(2);
-    return { ...c, fatura_atual: fatAtual, parcelas_futuras: parcFut, limite_usado: usado, limite_disponivel: Math.max(0, Number(c.limite || 0) - usado) };
-  });
-
-  const totalCaixa = contasCalc.filter(c => c.tipo === 'CONTA').reduce((a, c) => a + c.saldo_atual, 0);
-  const limTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + Number(c.limite || 0), 0);
-  const limUsado = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + c.limite_usado, 0);
-  const fatAtualTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + (c.fatura_atual || 0), 0);
-  const parcFutTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + (c.parcelas_futuras || 0), 0);
-
-  const reais = state.lancamentos.filter(l => !l.eh_transferencia);
-  const doMes = reais.filter(l => (l.data_vencimento || '').startsWith(mes));
-  const recMes = doMes.filter(l => l.tipo === 'RECEITA').reduce((a, l) => a + Number(l.valor_parcela), 0);
-  const despMes = doMes.filter(l => l.tipo === 'DESPESA').reduce((a, l) => a + Number(l.valor_parcela), 0);
-
-  const doAno = reais.filter(l => (l.data_vencimento || '').startsWith(ano));
-  const recAno = doAno.filter(l => l.tipo === 'RECEITA').reduce((a, l) => a + Number(l.valor_parcela), 0);
-  const despAno = doAno.filter(l => l.tipo === 'DESPESA').reduce((a, l) => a + Number(l.valor_parcela), 0);
+  const sg = d.saldo_geral;
+  const diffProj = +(Number(sg.total_contas_projetado) - Number(sg.total_contas)).toFixed(2);
 
   document.getElementById('kpiCards').innerHTML = `
-    <div class="card"><div class="card-title">Total em Caixa</div><div class="kpi-value ${totalCaixa >= 0 ? 'text-green' : 'text-red'}">${brl(totalCaixa)}</div><div class="kpi-sub">Contas ativas</div></div>
-    <div class="card"><div class="card-title">Fatura Atual (Cartão)</div><div class="kpi-value text-amber">${brl(fatAtualTot)}</div><div class="kpi-sub">Futuras: ${brl(parcFutTot)} | Disp: ${brl(Math.max(0, limTot - limUsado))}</div></div>
-    <div class="card"><div class="card-title">Saldo ${mes}</div><div class="kpi-value ${recMes - despMes >= 0 ? 'text-green' : 'text-red'}">${brl(recMes - despMes)}</div><div class="kpi-sub">+${brl(recMes)} | -${brl(despMes)}</div></div>
-    <div class="card"><div class="card-title">Acumulado ${ano}</div><div class="kpi-value text-blue">${brl(recAno - despAno)}</div><div class="kpi-sub">+${brl(recAno)} | -${brl(despAno)}</div></div>
+    <div class="card saldo-hero">
+      <div class="card-title">Saldo Geral Líquido</div>
+      <div class="kpi-value ${sg.saldo_geral_liquido >= 0 ? 'text-green' : 'text-red'}">${brl(sg.saldo_geral_liquido)}</div>
+      <div class="kpi-sub">Contas (${brl(sg.total_contas)}) - Gastos no cartão (${brl(sg.gastos_cartao_pagar)})</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Total em Contas (Hoje)</div>
+      <div class="kpi-value ${sg.total_contas >= 0 ? 'text-green' : 'text-red'}">${brl(sg.total_contas)}</div>
+      <div class="kpi-sub">Projetado: ${brl(sg.total_contas_projetado)}${diffProj !== 0 ? ` (${diffProj > 0 ? '+' : ''}${brl(diffProj)})` : ''}</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Gastos no Cartão a Pagar</div>
+      <div class="kpi-value text-amber">${brl(sg.gastos_cartao_pagar)}</div>
+      <div class="kpi-sub">Fatura atual: ${brl(sg.fatura_atual)} | Futuras: ${brl(sg.parcelas_futuras)} | Disp: ${brl(sg.limite_disponivel)}</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Resultado ${mes} (Competência)</div>
+      <div class="kpi-value ${d.resumo_mes.saldo >= 0 ? 'text-green' : 'text-red'}">${brl(d.resumo_mes.saldo)}</div>
+      <div class="kpi-sub">+${brl(d.resumo_mes.receitas)} | -${brl(d.resumo_mes.despesas)}</div>
+    </div>
   `;
 
-  // Timeline 12 meses
-  const timeline = [];
-  for (let off = -5; off <= 6; off++) {
-    const ym = addMonths(`${mes}-01`, off).slice(0, 7);
-    const ms = state.lancamentos.filter(l => (l.data_vencimento || '').startsWith(ym));
-    timeline.push({
-      mes: ym,
-      futuro: off > 0,
-      rec: ms.filter(l => l.tipo === 'RECEITA').reduce((a, l) => a + Number(l.valor_parcela), 0),
-      desp: ms.filter(l => l.tipo === 'DESPESA').reduce((a, l) => a + Number(l.valor_parcela), 0)
-    });
-  }
-  const maxV = Math.max(100, ...timeline.flatMap(t => [t.rec, t.desp]));
-  document.getElementById('timelineChart').innerHTML = timeline.map(t => `
-    <div class="t-col ${t.futuro ? 'futuro' : ''}">
+  const contasGeral = state.contas.filter((c) => c.ativo && c.tipo === 'CONTA' && c.entra_saldo_geral);
+  document.getElementById('contasGeralList').innerHTML = contasGeral.length
+    ? contasGeral.map((c) => {
+        const temProj = Math.abs(Number(c.saldo_projetado) - Number(c.saldo_atual)) > 0.009;
+        return `
+          <div class="list-row" style="cursor:pointer;" onclick="openContaModal(${c.id})">
+            <div>
+              <strong>${escHtml(c.nome)}</strong>
+              <span class="badge badge-blue" style="margin-left:4px;">${escHtml(c.subtipo)}</span>
+              ${!c.saldo_inicial_data ? '<span class="badge badge-amber" style="margin-left:4px;">Sem data saldo ini.</span>' : ''}
+              <div style="font-size:0.74rem; color:var(--muted);">${escHtml(c.banco || '-')} &bull; ${escHtml(finalidadeLabel(c.finalidade))}${temProj ? ` &bull; Projetado: ${brl(c.saldo_projetado)}` : ''}</div>
+            </div>
+            <strong class="${Number(c.saldo_atual) >= 0 ? 'text-green' : 'text-red'}">${brl(c.saldo_atual)}</strong>
+          </div>
+        `;
+      }).join('')
+    : '<p style="color:var(--muted); font-size:0.84rem;">Nenhuma conta marcada no saldo geral.</p>';
+
+  const cartoes = state.contas.filter((c) => c.ativo && c.tipo === 'CARTAO');
+  document.getElementById('cartoesList').innerHTML = cartoes.length
+    ? cartoes.map((c) => `
+        <div class="list-row" style="cursor:pointer;" onclick="openContaModal(${c.id})">
+          <div>
+            <strong>${escHtml(c.nome)}</strong>
+            <div style="font-size:0.74rem; color:var(--muted);">
+              Fatura atual: ${brl(c.fatura_atual)} | Futuras: ${brl(c.parcelas_futuras)}<br/>
+              Limite ${brl(c.limite)} | Disp: ${brl(c.limite_disponivel)} | Fecha ${c.dia_fechamento || '-'} / Vence ${c.dia_vencimento || '-'}
+            </div>
+          </div>
+          <strong class="text-amber">${brl(c.limite_usado)}</strong>
+        </div>
+      `).join('')
+    : '<p style="color:var(--muted); font-size:0.84rem;">Nenhum cartão cadastrado.</p>';
+
+  const separadas = state.contas.filter((c) => c.ativo && c.tipo === 'CONTA' && !c.entra_saldo_geral);
+  document.getElementById('contasSeparadasList').innerHTML = separadas.length
+    ? separadas.map((c) => `
+        <div class="list-row" style="cursor:pointer;" onclick="openContaModal(${c.id})">
+          <div>
+            <strong>${escHtml(c.nome)}</strong>
+            <span class="badge ${c.eh_terceiro ? 'badge-purple' : 'badge-amber'}" style="margin-left:4px;">${c.eh_terceiro ? `TERCEIRO (${escHtml(c.titular)})` : escHtml(c.subtipo)}</span>
+            <div style="font-size:0.74rem; color:var(--muted);">Fora do Saldo Geral &bull; Projetado: ${brl(c.saldo_projetado)}</div>
+          </div>
+          <strong class="${Number(c.saldo_atual) >= 0 ? 'text-blue' : 'text-red'}">${brl(c.saldo_atual)}</strong>
+        </div>
+      `).join('')
+    : '<p style="color:var(--muted); font-size:0.84rem;">Nenhuma conta separada.</p>';
+
+  const timeline = d.timeline || [];
+  const maxV = Math.max(100, ...timeline.flatMap((t) => [Number(t.receitas), Number(t.despesas)]));
+  document.getElementById('timelineChart').innerHTML = timeline.map((t) => `
+    <div class="t-col ${t.futuro ? 'futuro' : ''}" title="${t.mes}: +${brl(t.receitas)} | -${brl(t.despesas)}">
       <div class="t-bars">
-        <div class="t-bar rec" style="height:${Math.max(3, Math.round((t.rec / maxV) * 110))}px"></div>
-        <div class="t-bar desp" style="height:${Math.max(3, Math.round((t.desp / maxV) * 110))}px"></div>
+        <div class="t-bar rec" style="height:${Math.max(3, Math.round((Number(t.receitas) / maxV) * 110))}px"></div>
+        <div class="t-bar desp" style="height:${Math.max(3, Math.round((Number(t.despesas) / maxV) * 110))}px"></div>
       </div>
       <div class="t-label">${t.mes.slice(5, 7)}/${t.mes.slice(2, 4)}</div>
     </div>
   `).join('');
 
-  document.getElementById('contasList').innerHTML = contasCalc.map(c => `
-    <div class="list-row">
-      <div><strong>${c.nome}</strong><div style="font-size:0.74rem; color:var(--muted);">${c.tipo}</div></div>
-      <strong class="${c.tipo === 'CARTAO' ? 'text-amber' : 'text-green'}">${brl(c.tipo === 'CARTAO' ? c.limite_usado : c.saldo_atual)}</strong>
-    </div>
-  `).join('');
-
-  // Top categorias
-  const catMap = new Map(state.categorias.map(c => [c.id, c.nome]));
-  const sums = {};
-  doMes.filter(l => l.tipo === 'DESPESA').forEach(l => {
-    const cn = catMap.get(l.categoria_id) || 'OUTROS';
-    sums[cn] = (sums[cn] || 0) + Number(l.valor_parcela);
-  });
-  const top = Object.entries(sums).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const top = d.top_categorias || [];
   document.getElementById('topCategorias').innerHTML = top.length
-    ? top.map(([k, v]) => `<div class="list-row"><span>${k}</span><strong class="text-red">${brl(v)}</strong></div>`).join('')
-    : '<p style="color:var(--muted); font-size:0.85rem;">Nenhuma despesa neste mês ainda.</p>';
+    ? top.map((c) => `<div class="list-row"><span>${escHtml(c.categoria)}</span><strong class="text-red">${brl(c.total)}</strong></div>`).join('')
+    : '<p style="color:var(--muted); font-size:0.85rem;">Nenhuma despesa nesta competência.</p>';
 
-  // Alertas estoque
-  const { data: prods } = await sb.from('estoque_produtos').select('*').eq('ativo', true);
-  const alertas = (prods || []).filter(p => Number(p.quantidade_atual) <= Number(p.quantidade_minima)).slice(0, 8);
+  const alertas = d.estoque_alertas || [];
   document.getElementById('alertasCasa').innerHTML = alertas.length
-    ? alertas.map(a => `<div class="list-row"><div><strong>${a.nome}</strong><div style="font-size:0.74rem; color:var(--muted);">${localLabel(a.local_estoque)} | Restam ${a.quantidade_atual} ${a.unidade}</div></div><span class="badge ${a.quantidade_atual <= 0 ? 'badge-red' : 'badge-amber'}">${a.quantidade_atual <= 0 ? 'Acabou' : 'Baixo'}</span></div>`).join('')
+    ? alertas.map((a) => `<div class="list-row"><div><strong>${escHtml(a.nome)}</strong><div style="font-size:0.74rem; color:var(--muted);">${localLabel(a.local_estoque)} | Restam ${a.quantidade_atual} ${a.unidade}</div></div><span class="badge ${a.quantidade_atual <= 0 ? 'badge-red' : 'badge-amber'}">${a.quantidade_atual <= 0 ? 'Acabou' : 'Baixo'}</span></div>`).join('')
     : '<p style="color:var(--muted); font-size:0.85rem;">Casa abastecida!</p>';
+}
+
+// === EXTRATO / FINANCEIRO (com filtro server-side + paginacao completa) ===
+function statusBadgeClass(st) {
+  if (st === 'PAGO') return 'btn-green';
+  if (st === 'EM_FATURA') return 'btn-amber';
+  if (st === 'CANCELADO') return 'btn-ghost';
+  return 'btn-amber';
 }
 
 async function loadFinanceiro() {
   const escopo = document.getElementById('finEscopo').value;
   const mes = getSelectedMonth();
+  const campo = document.getElementById('finCampoData').value === 'vencimento' ? 'data_vencimento' : 'data_compra';
   const conta = document.getElementById('finContaFilter').value;
+  const forma = document.getElementById('finFormaFilter').value;
+  const status = document.getElementById('finStatusFilter').value;
   const tipo = document.getElementById('finTipoFilter').value;
   const q = norm(document.getElementById('finSearch').value);
-  const catMap = new Map(state.categorias.map(c => [c.id, c.nome]));
-  const contaMap = new Map(state.contas.map(c => [c.id, c.nome]));
 
-  const rows = state.lancamentos.filter(l => {
-    if (escopo === 'MES' && !(l.data_vencimento || '').startsWith(mes)) return false;
-    if (escopo === 'ANO' && !(l.data_vencimento || '').startsWith(mes.slice(0, 4))) return false;
-    if (conta && String(l.conta_id) !== conta) return false;
-    if (tipo && l.tipo !== tipo) return false;
-    if (q && !norm(l.descricao).includes(q)) return false;
-    return true;
-  });
+  const [y, m] = mes.split('-').map(Number);
+  const lastDay = new Date(y, m, 0).getDate();
+
+  let allRows = [];
+  let from = 0;
+  const pageSize = 500;
+  while (true) {
+    let query = sb.from('lancamentos').select('*, lancamento_itens(*)').order(campo, { ascending: false }).order('id', { ascending: false }).range(from, from + pageSize - 1);
+    if (escopo === 'MES') {
+      query = query.gte(campo, `${mes}-01`).lte(campo, `${mes}-${String(lastDay).padStart(2, '0')}`);
+    } else if (escopo === 'ANO') {
+      query = query.gte(campo, `${y}-01-01`).lte(campo, `${y}-12-31`);
+    }
+    if (conta) query = query.eq('conta_id', Number(conta));
+    if (forma) query = query.eq('forma_pagamento', forma);
+    if (status) query = query.eq('status', status);
+    else query = query.neq('status', 'CANCELADO');
+    if (tipo) query = query.eq('tipo', tipo);
+    if (q) query = query.ilike('descricao', `%${q}%`);
+
+    const page = await sbExec(query, 'Carregar extrato');
+    allRows = allRows.concat(page || []);
+    if (!page || page.length < pageSize || allRows.length >= 2000) break;
+    from += pageSize;
+  }
+
+  state.lancamentosCache = allRows;
+  const catMap = new Map(state.categorias.map((c) => [c.id, c.nome]));
+  const contaMap = new Map(state.contas.map((c) => [c.id, c.nome]));
 
   const box = document.getElementById('lancamentosList');
-  if (!rows.length) {
+  if (!allRows.length) {
     box.innerHTML = '<div class="card"><p style="color:var(--muted);">Nenhum lançamento encontrado.</p></div>';
     return;
   }
-  box.innerHTML = rows.map(r => {
+
+  box.innerHTML = allRows.map((r) => {
     const itens = r.lancamento_itens || [];
+    const isCancel = r.status === 'CANCELADO';
     return `
-      <div class="lanc-card">
+      <div class="lanc-card" style="${isCancel ? 'opacity:0.55;' : ''}">
         <div class="lanc-header">
           <div>
-            <strong>${r.descricao}</strong>
-            ${r.qtd_parcelas > 1 ? `<span class="badge badge-blue">${r.parcela_label}</span>` : ''}
-            ${itens.length ? `<button class="badge badge-green" style="border:none; cursor:pointer;" onclick="document.getElementById('ci-${r.id}').classList.toggle('open')">${itens.length} itens &#9662;</button>` : ''}
-            <div style="font-size:0.75rem; color:var(--muted); margin-top:2px;">${fmtDate(r.data_vencimento)} | ${catMap.get(r.categoria_id) || '-'} | ${contaMap.get(r.conta_id) || '-'}</div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <strong style="${isCancel ? 'text-decoration:line-through;' : ''}">${escHtml(r.descricao)}</strong>
+              <span class="badge badge-blue">${escHtml(r.forma_pagamento)}</span>
+              ${r.qtd_parcelas > 1 ? `<span class="badge badge-purple">${escHtml(r.parcela_label)}</span>` : ''}
+              ${r.eh_transferencia ? `<span class="badge badge-muted">TRANSF.${r.transferencia_id ? ' LIGADA' : ''}</span>` : ''}
+              ${itens.length ? `<button class="badge badge-green" style="border:none; cursor:pointer;" onclick="document.getElementById('ci-${r.id}').classList.toggle('open')">${itens.length} itens &#9662;</button>` : ''}
+            </div>
+            <div style="font-size:0.75rem; color:var(--muted); margin-top:3px;">
+              Compra: ${fmtDate(r.data_compra || r.data)} | Venc: ${fmtDate(r.data_vencimento)}${r.data_pagamento ? ` | Pag: ${fmtDate(r.data_pagamento)}` : ''} | ${escHtml(catMap.get(r.categoria_id) || 'SEM CATEGORIA')} | ${escHtml(contaMap.get(r.conta_id) || '-')}
+            </div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <strong class="${r.tipo === 'RECEITA' ? 'text-green' : 'text-red'}">${r.tipo === 'RECEITA' ? '+' : '-'}${brl(r.valor_parcela)}</strong>
-            <button class="btn btn-sm ${r.status === 'PAGO' ? 'btn-green' : 'btn-amber'}" onclick="toggleStatusLanc(${r.id}, '${r.status}')">${r.status}</button>
-            <button class="btn btn-sm btn-red" onclick="deleteLanc(${r.id})">X</button>
+            <button class="btn btn-sm ${statusBadgeClass(r.status)}" onclick="toggleStatusLanc(${r.id}, '${r.status}', '${r.forma_pagamento}')">${escHtml(r.status)}</button>
+            <button class="btn btn-sm btn-ghost" onclick="openEditarLancamentoModal(${r.id})">Editar</button>
+            <button class="btn btn-sm btn-red" onclick="openExcluirModal(${r.id})">X</button>
           </div>
         </div>
-        ${itens.length ? `<div class="lanc-items-box" id="ci-${r.id}"><div class="item-chip-list">${itens.map(it => `<div class="item-chip"><span><strong>${it.nome_item}</strong> (${it.quantidade} ${it.unidade})<br><small style="color:var(--muted);">${localLabel(it.local_estoque)}</small></span><strong>${brl(it.valor_total)}</strong></div>`).join('')}</div></div>` : ''}
+        ${itens.length ? `<div class="lanc-items-box" id="ci-${r.id}"><div class="item-chip-list">${itens.map((it) => `<div class="item-chip"><span><strong>${escHtml(it.nome_item)}</strong> (${it.quantidade} ${escHtml(it.unidade)})<br><small style="color:var(--muted);">${localLabel(it.local_estoque)}</small></span><strong>${brl(it.valor_total)}</strong></div>`).join('')}</div></div>` : ''}
       </div>
     `;
   }).join('');
 }
 
-async function toggleStatusLanc(id, atual) {
-  const novo = atual === 'PAGO' ? 'PENDENTE' : 'PAGO';
-  await sb.from('lancamentos').update({ status: novo, data_pagamento: novo === 'PAGO' ? new Date().toISOString().slice(0, 10) : null }).eq('id', id);
+async function toggleStatusLanc(id, atual, forma) {
+  const novo = atual === 'PAGO' ? (forma === 'CREDITO' ? 'EM_FATURA' : 'PENDENTE') : 'PAGO';
+  await sbExec(
+    sb.from('lancamentos').update({ status: novo, data_pagamento: novo === 'PAGO' ? state.hoje : null }).eq('id', id),
+    'Alterar status'
+  );
   await loadDashboard();
-  loadFinanceiro();
+  await loadFinanceiro();
 }
 
-async function deleteLanc(id) {
-  if (!confirm('Excluir lançamento?')) return;
-  await sb.from('lancamentos').delete().eq('id', id);
-  await loadDashboard();
-  loadFinanceiro();
-}
-
+// === MODAL NOVO / EDITAR LANCAMENTO ===
 function openNovoLancamentoModal() {
-  const t = new Date().toISOString().slice(0, 10);
-  document.getElementById('mlData').value = t;
-  document.getElementById('mlVenc').value = t;
+  document.getElementById('mlId').value = '';
+  document.getElementById('mlTitle').textContent = 'Novo Lançamento';
+  document.getElementById('mlTipo').value = 'DESPESA';
+  document.getElementById('mlForma').value = 'DEBITO';
+  document.getElementById('mlDataCompra').value = state.hoje;
+  document.getElementById('mlVenc').value = state.hoje;
+  document.getElementById('mlDataPag').value = state.hoje;
   document.getElementById('mlValor').value = '';
+  document.getElementById('mlValorLabel').textContent = 'Valor Total (R$) *';
   document.getElementById('mlParcelas').value = 1;
+  document.getElementById('mlParcelasWrap').style.display = 'block';
+  document.getElementById('mlHistoricoBox').style.display = 'none';
   document.getElementById('mlDesc').value = '';
+  document.getElementById('mlObs').value = '';
+  renderModalCategorias();
+  onChangeModalForma();
+  renderParcelasPreview();
   openModal('modalLancamento');
 }
 
-async function salvarNovoLancamento() {
-  const val = Number(document.getElementById('mlValor').value || 0);
-  const desc = norm(document.getElementById('mlDesc').value);
-  if (!desc || val <= 0) return toast('Informe descrição e valor.', true);
+async function openEditarLancamentoModal(id) {
+  const r = state.lancamentosCache.find((x) => x.id === id);
+  if (!r) return;
+  document.getElementById('mlId').value = r.id;
+  document.getElementById('mlTitle').textContent = `Editar (${r.codigo})`;
+  document.getElementById('mlTipo').value = r.tipo;
+  renderModalCategorias(r.categoria_id);
 
-  const parcelas = Math.max(1, Number(document.getElementById('mlParcelas').value) || 1);
-  const valP = +(val / parcelas).toFixed(2);
-  const dt = document.getElementById('mlData').value;
-  const venc = document.getElementById('mlVenc').value || dt;
-  const st = document.getElementById('mlStatus').value;
-  const baseCod = `FIN-${Date.now().toString().slice(-6)}`;
-
-  const rows = [];
-  for (let p = 1; p <= parcelas; p++) {
-    const v = p === 1 ? venc : addMonths(venc, p - 1);
-    const s = p === 1 ? st : 'PENDENTE';
-    rows.push({
-      codigo: parcelas === 1 ? baseCod : `${baseCod}-${p}`,
-      id_origem: baseCod,
-      data: dt,
-      tipo: document.getElementById('mlTipo').value,
-      categoria_id: Number(document.getElementById('mlCategoria').value) || null,
-      descricao: desc,
-      valor_total: val,
-      qtd_parcelas: parcelas,
-      valor_parcela: valP,
-      parcela_num: p,
-      parcela_label: `${p}/${parcelas}`,
-      conta_id: Number(document.getElementById('mlConta').value) || null,
-      data_vencimento: v,
-      status: s,
-      data_pagamento: s === 'PAGO' ? v : null
-    });
+  const fpSel = document.getElementById('mlForma');
+  if (r.forma_pagamento === 'TRANSFERENCIA' && ![...fpSel.options].some((o) => o.value === 'TRANSFERENCIA')) {
+    fpSel.insertAdjacentHTML('beforeend', '<option value="TRANSFERENCIA">TRANSFERENCIA</option>');
   }
-  const { error } = await sb.from('lancamentos').insert(rows);
-  if (error) return toast(error.message, true);
+  fpSel.value = r.forma_pagamento;
+  syncContaCartaoSelect('mlForma', 'mlConta', 'mlContaLabel', r.conta_id);
+
+  document.getElementById('mlDataCompra').value = r.data_compra || r.data;
+  document.getElementById('mlVenc').value = r.data_vencimento;
+  document.getElementById('mlDataPag').value = r.data_pagamento || '';
+  document.getElementById('mlValor').value = r.valor_parcela;
+  document.getElementById('mlValorLabel').textContent = r.qtd_parcelas > 1 ? `Valor Parcela (${r.parcela_label}) *` : 'Valor (R$) *';
+  document.getElementById('mlParcelasWrap').style.display = 'none';
+  document.getElementById('mlParcelasPreview').style.display = 'none';
+  document.getElementById('mlStatus').disabled = false;
+  document.getElementById('mlStatus').value = r.status;
+  document.getElementById('mlDesc').value = r.descricao;
+  document.getElementById('mlObs').value = r.obs || '';
+  onChangeModalStatus();
+
+  const histBox = document.getElementById('mlHistoricoBox');
+  histBox.style.display = 'block';
+  document.getElementById('mlHistoricoList').innerHTML = '<p style="color:var(--muted);font-size:0.78rem;">Carregando histórico...</p>';
+  openModal('modalLancamento');
+
+  try {
+    const hist = await sbExec(
+      sb.from('lancamento_historico').select('*').eq('lancamento_id', id).order('created_at', { ascending: false }).limit(20),
+      'Histórico'
+    );
+    document.getElementById('mlHistoricoList').innerHTML = (hist && hist.length)
+      ? hist.map((h) => {
+          const antes = h.antes_json || {};
+          const depois = h.depois_json || {};
+          return `
+            <div class="hist-item">
+              <div><strong>${escHtml(h.acao)}</strong> &bull; ${new Date(h.created_at).toLocaleString('pt-BR')}</div>
+              <div style="color:var(--muted); margin-top:3px;">
+                Antes: ${escHtml(antes.descricao || '-')} | ${brl(antes.valor_parcela)} | ${escHtml(antes.status || '-')}<br/>
+                Depois: ${escHtml(depois.descricao || '-')} | ${brl(depois.valor_parcela)} | ${escHtml(depois.status || '-')}
+              </div>
+            </div>
+          `;
+        }).join('')
+      : '<p style="color:var(--muted); font-size:0.78rem;">Nenhuma alteração registrada ainda.</p>';
+  } catch (_) {}
+}
+
+function onChangeModalForma() {
+  const isEdit = Boolean(document.getElementById('mlId').value);
+  const forma = document.getElementById('mlForma').value;
+  syncContaCartaoSelect('mlForma', 'mlConta', 'mlContaLabel');
+  if (!isEdit) {
+    const stEl = document.getElementById('mlStatus');
+    if (forma === 'CREDITO') {
+      stEl.value = 'EM_FATURA';
+      stEl.disabled = true;
+    } else {
+      stEl.disabled = false;
+      const dt = document.getElementById('mlDataCompra').value || state.hoje;
+      stEl.value = ['DEBITO', 'PIX', 'DINHEIRO', 'AJUSTE'].includes(forma)
+        ? (dt > state.hoje ? 'PENDENTE' : 'PAGO')
+        : 'PENDENTE';
+    }
+    onChangeModalDatasOuConta();
+  }
+  onChangeModalStatus();
+}
+
+function onChangeModalDatasOuConta() {
+  const isEdit = Boolean(document.getElementById('mlId').value);
+  if (isEdit) return;
+  const forma = document.getElementById('mlForma').value;
+  const dt = document.getElementById('mlDataCompra').value || state.hoje;
+  if (forma === 'CREDITO') {
+    const card = state.contas.find((c) => c.id === Number(document.getElementById('mlConta').value));
+    document.getElementById('mlVenc').value = (card && card.dia_fechamento && card.dia_vencimento)
+      ? calcPrimeiroVencCartao(dt, card.dia_fechamento, card.dia_vencimento)
+      : dt;
+    document.getElementById('mlStatus').value = 'EM_FATURA';
+  } else {
+    document.getElementById('mlVenc').value = dt;
+    if (['DEBITO', 'PIX', 'DINHEIRO'].includes(forma)) {
+      document.getElementById('mlStatus').value = dt > state.hoje ? 'PENDENTE' : 'PAGO';
+      document.getElementById('mlDataPag').value = dt <= state.hoje ? dt : '';
+    }
+  }
+  onChangeModalStatus();
+}
+
+function onChangeModalStatus() {
+  const st = document.getElementById('mlStatus').value;
+  const wrap = document.getElementById('mlDataPagWrap');
+  if (st === 'PAGO') {
+    wrap.style.display = 'block';
+    if (!document.getElementById('mlDataPag').value) document.getElementById('mlDataPag').value = document.getElementById('mlDataCompra').value || state.hoje;
+  } else {
+    wrap.style.display = 'none';
+    document.getElementById('mlDataPag').value = '';
+  }
+}
+
+function renderParcelasPreview() {
+  const el = document.getElementById('mlParcelasPreview');
+  if (document.getElementById('mlId').value) { el.style.display = 'none'; return; }
+  const val = Number(document.getElementById('mlValor').value || 0);
+  const qtd = Math.max(1, Number(document.getElementById('mlParcelas').value || 1));
+  if (val > 0 && qtd > 1) {
+    const arr = splitParcelasExatas(val, qtd);
+    const soma = arr.reduce((a, b) => a + b, 0);
+    const txt = qtd <= 4 ? arr.map((v, i) => `${i + 1}/${qtd}: ${brl(v)}`).join(' + ') : `${qtd - 1}x de ${brl(arr[0])} + última: ${brl(arr[qtd - 1])}`;
+    el.textContent = `Parcelamento exato: ${txt} = ${brl(soma)}`;
+    el.style.display = 'block';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+async function salvarLancamentoModal() {
+  const id = document.getElementById('mlId').value;
+  const desc = norm(document.getElementById('mlDesc').value);
+  const val = Number(document.getElementById('mlValor').value || 0);
+  if (!desc || val <= 0) return toast('Informe descrição e valor > 0.', true);
+
+  if (id) {
+    const st = document.getElementById('mlStatus').value;
+    const old = state.lancamentosCache.find((x) => String(x.id) === String(id));
+    await sbExec(
+      sb.from('lancamentos').update({
+        tipo: document.getElementById('mlTipo').value,
+        forma_pagamento: document.getElementById('mlForma').value,
+        conta_id: Number(document.getElementById('mlConta').value),
+        categoria_id: Number(document.getElementById('mlCategoria').value) || null,
+        data_compra: document.getElementById('mlDataCompra').value,
+        data: document.getElementById('mlDataCompra').value,
+        data_vencimento: document.getElementById('mlVenc').value,
+        data_pagamento: st === 'PAGO' ? (document.getElementById('mlDataPag').value || state.hoje) : null,
+        valor_parcela: val,
+        valor_total: old && old.qtd_parcelas > 1 ? old.valor_total : val,
+        status: st,
+        descricao: desc,
+        obs: norm(document.getElementById('mlObs').value)
+      }).eq('id', Number(id)),
+      'Editar lançamento'
+    );
+    toast('Lançamento atualizado e registrado no histórico!');
+  } else {
+    await sbExec(
+      sb.rpc('criar_lancamento_parcelado', {
+        p_tipo: document.getElementById('mlTipo').value,
+        p_descricao: desc,
+        p_valor_total: val,
+        p_forma_pagamento: document.getElementById('mlForma').value,
+        p_conta_id: Number(document.getElementById('mlConta').value),
+        p_categoria_id: Number(document.getElementById('mlCategoria').value) || null,
+        p_data_compra: document.getElementById('mlDataCompra').value,
+        p_data_vencimento: document.getElementById('mlVenc').value,
+        p_qtd_parcelas: Number(document.getElementById('mlParcelas').value || 1),
+        p_status: document.getElementById('mlStatus').value,
+        p_data_pagamento: document.getElementById('mlStatus').value === 'PAGO' ? document.getElementById('mlDataPag').value : null,
+        p_obs: norm(document.getElementById('mlObs').value)
+      }),
+      'Criar lançamento'
+    );
+    toast('Salvo na nuvem!');
+  }
   closeModal('modalLancamento');
-  toast('Salvo na nuvem!');
   await loadDashboard();
-  loadFinanceiro();
+  if (document.getElementById('tab-financeiro').classList.contains('active')) await loadFinanceiro();
+}
+
+// === TRANSFERENCIA ===
+function openTransferenciaModal() {
+  document.getElementById('trOrigem').innerHTML = buildContasOptgroupHtml(false, 'CONTA');
+  document.getElementById('trDestino').innerHTML = buildContasOptgroupHtml(false);
+  const sal = state.contas.find((c) => c.ativo && c.subtipo === 'SALARIO');
+  const cc = state.contas.find((c) => c.ativo && c.finalidade === 'CONTA_PRINCIPAL_PAGADORA');
+  if (sal) document.getElementById('trOrigem').value = String(sal.id);
+  if (cc) document.getElementById('trDestino').value = String(cc.id);
+  document.getElementById('trValor').value = '';
+  document.getElementById('trData').value = state.hoje;
+  document.getElementById('trDesc').value = '';
+  document.getElementById('trObs').value = '';
+  openModal('modalTransferencia');
+}
+
+async function salvarTransferencia() {
+  await sbExec(
+    sb.rpc('criar_transferencia', {
+      p_conta_origem_id: Number(document.getElementById('trOrigem').value),
+      p_conta_destino_id: Number(document.getElementById('trDestino').value),
+      p_valor: Number(document.getElementById('trValor').value || 0),
+      p_data: document.getElementById('trData').value,
+      p_descricao: norm(document.getElementById('trDesc').value),
+      p_obs: norm(document.getElementById('trObs').value)
+    }),
+    'Criar transferência'
+  );
+  closeModal('modalTransferencia');
+  toast('Transferência criada com 2 pernas ligadas!');
+  await loadDashboard();
+  if (document.getElementById('tab-financeiro').classList.contains('active')) await loadFinanceiro();
+}
+
+// === EXCLUSAO COM IMPACTO ===
+async function openExcluirModal(id) {
+  const imp = await sbExec(sb.rpc('get_impacto_exclusao', { p_lancamento_id: id }), 'Calcular impacto');
+  document.getElementById('exLancId').value = id;
+  const l = imp.lancamento;
+  let efeitoHtml = '';
+  if (Number(imp.efeito_saldo_hoje) !== 0) {
+    efeitoHtml = `<div><strong>Efeito no Saldo Hoje (${escHtml(imp.conta_nome)}):</strong> <span class="${imp.efeito_saldo_hoje >= 0 ? 'text-green' : 'text-red'}">${imp.efeito_saldo_hoje >= 0 ? '+' : ''}${brl(imp.efeito_saldo_hoje)}</span></div>`;
+  } else if (Number(imp.efeito_gastos_cartao) !== 0) {
+    efeitoHtml = `<div><strong>Efeito nos Gastos no Cartão (${escHtml(imp.conta_nome)}):</strong> <span class="text-amber">${imp.efeito_gastos_cartao >= 0 ? '+' : ''}${brl(imp.efeito_gastos_cartao)}</span></div>`;
+  } else {
+    efeitoHtml = '<div style="color:var(--muted);">Sem efeito no saldo de hoje.</div>';
+  }
+  document.getElementById('exImpactoBody').innerHTML = `
+    <div style="margin-bottom:6px;"><strong>${escHtml(l.descricao)}</strong> (${brl(l.valor_parcela)} &bull; ${escHtml(l.status)})</div>
+    <div style="font-size:0.78rem; color:var(--muted); margin-bottom:8px;">Compra: ${fmtDate(l.data_compra)} | Venc: ${fmtDate(l.data_vencimento)} | ${escHtml(imp.conta_nome)}</div>
+    ${efeitoHtml}
+    ${imp.par_transferencia ? `<div style="margin-top:8px; color:var(--amber);">Transferência ligada a: <strong>${escHtml(imp.par_transferencia.conta_nome)}</strong> (${imp.par_transferencia.tipo} ${brl(imp.par_transferencia.valor)})</div>` : ''}
+  `;
+  document.getElementById('exParWrap').style.display = imp.par_transferencia ? 'flex' : 'none';
+  document.getElementById('exExcluirPar').checked = true;
+  openModal('modalExcluir');
+}
+
+async function confirmarExclusaoLanc() {
+  const id = Number(document.getElementById('exLancId').value);
+  const exPar = document.getElementById('exExcluirPar').checked;
+  await sbExec(sb.rpc('excluir_lancamento_com_par', { p_lancamento_id: id, p_excluir_par: exPar }), 'Excluir lançamento');
+  closeModal('modalExcluir');
+  toast('Lançamento excluído (histórico preservado).');
+  await loadDashboard();
+  if (document.getElementById('tab-financeiro').classList.contains('active')) await loadFinanceiro();
+}
+
+// === CADASTROS (CONTAS, CATEGORIAS, RECORRENTES) ===
+function selectCadMode(mode, btn) {
+  document.querySelectorAll('#cadPills .pill').forEach((p) => p.classList.remove('active'));
+  btn.classList.add('active');
+  ['contas', 'categorias', 'recorrentes'].forEach((m) => {
+    document.getElementById(`cad-${m}`).style.display = m === mode ? 'block' : 'none';
+  });
+  loadCadastros();
+}
+
+async function loadCadastros() {
+  await loadBaseData();
+  const dash = await sbExec(sb.rpc('get_dashboard_resumo', { p_mes: getSelectedMonth() }), 'Saldos contas');
+  state.contas = dash.contas || state.contas;
+  const recs = await sbExec(sb.from('recorrencias').select('*').order('ativo', { ascending: false }).order('dia_vencimento'), 'Carregar recorrências');
+  state.recorrencias = recs || [];
+  refreshAllAccountSelects();
+
+  const contas = state.contas;
+  document.getElementById('cadContasList').innerHTML = contas.map((c) => {
+    const isCard = c.tipo === 'CARTAO';
+    const pagNome = c.conta_pagamento_padrao_id ? (contas.find((x) => x.id === c.conta_pagamento_padrao_id)?.nome || '-') : '-';
+    return `
+      <div class="list-row" style="${!c.ativo ? 'opacity:0.55;' : ''}">
+        <div>
+          <strong>${escHtml(c.nome)}</strong>
+          <span class="badge ${isCard ? 'badge-amber' : 'badge-blue'}">${escHtml(c.tipo)} &bull; ${escHtml(c.subtipo)}</span>
+          ${!isCard && c.entra_saldo_geral ? '<span class="badge badge-green">Saldo Geral</span>' : ''}
+          ${!isCard && !c.entra_saldo_geral ? '<span class="badge badge-muted">Separada</span>' : ''}
+          ${c.eh_terceiro ? `<span class="badge badge-purple">Terceiro: ${escHtml(c.titular)}</span>` : ''}
+          ${!c.ativo ? '<span class="badge badge-red">INATIVA</span>' : ''}
+          <div style="font-size:0.75rem; color:var(--muted); margin-top:3px;">
+            ${isCard
+              ? `Banco: ${escHtml(c.banco || '-')} | Limite: ${brl(c.limite)} | Fecha ${c.dia_fechamento || '-'} / Vence ${c.dia_vencimento || '-'} | Padrão: ${escHtml(pagNome)} | Anuidade: ${brl(c.anuidade)}`
+              : `Banco: ${escHtml(c.banco || '-')} | Papel: ${escHtml(finalidadeLabel(c.finalidade))} | Saldo Inicial: <strong>${brl(c.saldo_inicial)}</strong> ${c.saldo_inicial_data ? `em ${fmtDate(c.saldo_inicial_data)}` : '<span class="text-amber">(SEM DATA - CONFERIR)</span>'} | Hoje: <strong>${brl(c.saldo_atual)}</strong>`
+            }
+          </div>
+        </div>
+        <button class="btn btn-sm btn-ghost" onclick="openContaModal(${c.id})">Editar</button>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('cadCategoriasBody').innerHTML = state.categorias.map((c) => `
+    <tr style="${!c.ativo ? 'opacity:0.5;' : ''}">
+      <td>${escHtml(c.codigo)}</td>
+      <td><strong>${escHtml(c.nome)}</strong></td>
+      <td><span class="badge ${c.tipo === 'RECEITA' ? 'badge-green' : 'badge-red'}">${escHtml(c.tipo)}</span></td>
+      <td>${escHtml(c.grupo)}</td>
+      <td>${c.ativo ? 'ATIVA' : 'INATIVA'}</td>
+      <td><button class="btn btn-sm btn-ghost" onclick="openCategoriaModal(${c.id})">Editar</button></td>
+    </tr>
+  `).join('');
+
+  const contaMap = new Map(state.contas.map((c) => [c.id, c.nome]));
+  const catMap = new Map(state.categorias.map((c) => [c.id, c.nome]));
+  document.getElementById('cadRecorrentesList').innerHTML = state.recorrencias.length
+    ? state.recorrencias.map((r) => `
+        <div class="list-row" style="${!r.ativo ? 'opacity:0.55;' : ''}">
+          <div>
+            <strong>${escHtml(r.descricao)}</strong>
+            <span class="badge ${r.tipo === 'RECEITA' ? 'badge-green' : 'badge-red'}">${escHtml(r.tipo)}</span>
+            <span class="badge badge-blue">${escHtml(r.forma_pagamento)}</span>
+            <div style="font-size:0.75rem; color:var(--muted);">Dia ${r.dia_vencimento} | ${escHtml(contaMap.get(r.conta_id) || '-')} | ${escHtml(catMap.get(r.categoria_id) || 'SEM CAT')}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <strong>${brl(r.valor)}</strong>
+            <button class="btn btn-sm btn-ghost" onclick="openRecorrenciaModal(${r.id})">Editar</button>
+          </div>
+        </div>
+      `).join('')
+    : '<p style="color:var(--muted); font-size:0.84rem;">Nenhuma recorrência cadastrada.</p>';
+}
+
+function openContaModal(id = null, tipoDefault = 'CONTA') {
+  const c = id ? state.contas.find((x) => x.id === id) : null;
+  document.getElementById('mcId').value = c ? c.id : '';
+  document.getElementById('mcTitulo').textContent = c ? `Editar ${c.nome}` : (tipoDefault === 'CARTAO' ? 'Novo Cartão' : 'Nova Conta');
+  document.getElementById('mcNome').value = c ? c.nome : '';
+  document.getElementById('mcTipo').value = c ? c.tipo : tipoDefault;
+  document.getElementById('mcBanco').value = c ? (c.banco || '') : '';
+  document.getElementById('mcSubtipo').value = c ? (c.subtipo || 'CORRENTE') : 'CORRENTE';
+  document.getElementById('mcTitular').value = c ? (c.titular || 'PROPRIO') : 'PROPRIO';
+  document.getElementById('mcFinalidade').value = c ? (c.finalidade || 'OUTRAS_RENDAS') : 'OUTRAS_RENDAS';
+  document.getElementById('mcSaldo').value = c ? (c.saldo_inicial || 0) : 0;
+  document.getElementById('mcSaldoData').value = c && c.saldo_inicial_data ? c.saldo_inicial_data : '';
+  document.getElementById('mcLimite').value = c ? (c.limite || 0) : 0;
+  document.getElementById('mcFech').value = c && c.dia_fechamento ? c.dia_fechamento : '';
+  document.getElementById('mcVenc').value = c && c.dia_vencimento ? c.dia_vencimento : '';
+  document.getElementById('mcContaPag').value = c && c.conta_pagamento_padrao_id ? String(c.conta_pagamento_padrao_id) : '';
+  document.getElementById('mcAnuidade').value = c ? (c.anuidade || 0) : 0;
+  document.getElementById('mcEntraGeral').checked = c ? Boolean(c.entra_saldo_geral) : (tipoDefault !== 'CARTAO');
+  document.getElementById('mcTerceiro').checked = c ? Boolean(c.eh_terceiro) : false;
+  document.getElementById('mcAtivo').checked = c ? Boolean(c.ativo) : true;
+  document.getElementById('mcObs').value = c ? (c.obs || '') : '';
+  onChangeContaTipoModal();
+  openModal('modalConta');
+}
+
+function onChangeContaTipoModal() {
+  const isCard = document.getElementById('mcTipo').value === 'CARTAO';
+  ['mcSubtipoWrap', 'mcFinalidadeWrap', 'mcSaldoWrap', 'mcSaldoDataWrap', 'mcEntraGeralWrap'].forEach((id) => {
+    document.getElementById(id).style.display = isCard ? 'none' : 'block';
+  });
+  ['mcLimiteWrap', 'mcFechWrap', 'mcVencWrap', 'mcContaPagWrap', 'mcAnuidadeWrap'].forEach((id) => {
+    document.getElementById(id).style.display = isCard ? 'block' : 'none';
+  });
+}
+
+async function salvarContaModal() {
+  const id = document.getElementById('mcId').value;
+  const isCard = document.getElementById('mcTipo').value === 'CARTAO';
+  const nome = norm(document.getElementById('mcNome').value);
+  if (!nome) return toast('Informe o nome.', true);
+
+  const payload = {
+    nome,
+    tipo: isCard ? 'CARTAO' : 'CONTA',
+    banco: norm(document.getElementById('mcBanco').value),
+    subtipo: isCard ? 'CARTAO_CREDITO' : document.getElementById('mcSubtipo').value,
+    titular: norm(document.getElementById('mcTitular').value || 'PROPRIO'),
+    finalidade: isCard ? 'CARTAO_CREDITO' : document.getElementById('mcFinalidade').value,
+    saldo_inicial: Number(document.getElementById('mcSaldo').value || 0),
+    saldo_inicial_data: document.getElementById('mcSaldoData').value || null,
+    limite: Number(document.getElementById('mcLimite').value || 0),
+    dia_fechamento: document.getElementById('mcFech').value ? Number(document.getElementById('mcFech').value) : null,
+    dia_vencimento: document.getElementById('mcVenc').value ? Number(document.getElementById('mcVenc').value) : null,
+    conta_pagamento_padrao_id: document.getElementById('mcContaPag').value ? Number(document.getElementById('mcContaPag').value) : null,
+    anuidade: Number(document.getElementById('mcAnuidade').value || 0),
+    entra_saldo_geral: isCard ? false : document.getElementById('mcEntraGeral').checked,
+    eh_terceiro: document.getElementById('mcTerceiro').checked,
+    ativo: document.getElementById('mcAtivo').checked,
+    obs: norm(document.getElementById('mcObs').value)
+  };
+
+  if (id) {
+    await sbExec(sb.from('contas').update(payload).eq('id', Number(id)), 'Atualizar conta');
+  } else {
+    payload.codigo = `CTA-${Date.now().toString().slice(-6)}`;
+    await sbExec(sb.from('contas').insert(payload), 'Criar conta');
+  }
+  closeModal('modalConta');
+  toast('Cadastro salvo!');
+  await loadDashboard();
+  if (document.getElementById('tab-cadastros').classList.contains('active')) await loadCadastros();
+}
+
+function openCategoriaModal(id = null) {
+  const c = id ? state.categorias.find((x) => x.id === id) : null;
+  document.getElementById('mcatId').value = c ? c.id : '';
+  document.getElementById('mcatTitle').textContent = c ? `Editar ${c.nome}` : 'Nova Categoria';
+  document.getElementById('mcatNome').value = c ? c.nome : '';
+  document.getElementById('mcatTipo').value = c ? c.tipo : 'DESPESA';
+  document.getElementById('mcatGrupo').value = c ? c.grupo : 'OUTROS';
+  document.getElementById('mcatAtivo').checked = c ? Boolean(c.ativo) : true;
+  document.getElementById('mcatObs').value = c ? (c.obs || '') : '';
+  openModal('modalCategoria');
+}
+
+async function salvarCategoriaModal() {
+  const id = document.getElementById('mcatId').value;
+  const nome = norm(document.getElementById('mcatNome').value);
+  if (!nome) return toast('Informe o nome.', true);
+  const payload = {
+    nome,
+    tipo: document.getElementById('mcatTipo').value,
+    grupo: norm(document.getElementById('mcatGrupo').value || 'OUTROS'),
+    ativo: document.getElementById('mcatAtivo').checked,
+    obs: norm(document.getElementById('mcatObs').value)
+  };
+  if (id) {
+    await sbExec(sb.from('categorias').update(payload).eq('id', Number(id)), 'Atualizar categoria');
+  } else {
+    payload.codigo = `CAT-${Date.now().toString().slice(-6)}`;
+    await sbExec(sb.from('categorias').insert(payload), 'Criar categoria');
+  }
+  closeModal('modalCategoria');
+  toast('Categoria salva!');
+  await loadCadastros();
+}
+
+function renderRecCategorias(selectedId = null) {
+  const tipo = document.getElementById('mrecTipo').value;
+  document.getElementById('mrecCategoria').innerHTML = '<option value="">Sem categoria</option>' +
+    state.categorias.filter((c) => c.ativo && c.tipo === tipo).map((c) => `<option value="${c.id}">${escHtml(c.nome)}</option>`).join('');
+  if (selectedId) document.getElementById('mrecCategoria').value = String(selectedId);
+}
+
+function openRecorrenciaModal(id = null) {
+  const r = id ? state.recorrencias.find((x) => x.id === id) : null;
+  document.getElementById('mrecId').value = r ? r.id : '';
+  document.getElementById('mrecTitle').textContent = r ? `Editar ${r.descricao}` : 'Nova Recorrência';
+  document.getElementById('mrecDesc').value = r ? r.descricao : '';
+  document.getElementById('mrecTipo').value = r ? r.tipo : 'DESPESA';
+  renderRecCategorias(r ? r.categoria_id : null);
+  document.getElementById('mrecForma').value = r ? r.forma_pagamento : 'DEBITO';
+  syncContaCartaoSelect('mrecForma', 'mrecConta', 'mrecContaLabel', r ? r.conta_id : null);
+  document.getElementById('mrecValor').value = r ? r.valor : '';
+  document.getElementById('mrecDia').value = r ? r.dia_vencimento : 10;
+  document.getElementById('mrecInicio').value = r ? r.data_inicio : state.hoje;
+  document.getElementById('mrecFim').value = r && r.data_fim ? r.data_fim : '';
+  document.getElementById('mrecAtivo').checked = r ? Boolean(r.ativo) : true;
+  document.getElementById('mrecObs').value = r ? (r.obs || '') : '';
+  openModal('modalRecorrencia');
+}
+
+async function salvarRecorrenciaModal() {
+  const id = document.getElementById('mrecId').value;
+  const payload = {
+    descricao: norm(document.getElementById('mrecDesc').value),
+    tipo: document.getElementById('mrecTipo').value,
+    forma_pagamento: document.getElementById('mrecForma').value,
+    conta_id: Number(document.getElementById('mrecConta').value),
+    categoria_id: Number(document.getElementById('mrecCategoria').value) || null,
+    valor: Number(document.getElementById('mrecValor').value || 0),
+    dia_vencimento: Number(document.getElementById('mrecDia').value || 1),
+    data_inicio: document.getElementById('mrecInicio').value || state.hoje,
+    data_fim: document.getElementById('mrecFim').value || null,
+    ativo: document.getElementById('mrecAtivo').checked,
+    obs: norm(document.getElementById('mrecObs').value)
+  };
+  if (id) await sbExec(sb.from('recorrencias').update(payload).eq('id', Number(id)), 'Atualizar recorrência');
+  else await sbExec(sb.from('recorrencias').insert(payload), 'Criar recorrência');
+  closeModal('modalRecorrencia');
+  toast('Recorrência salva!');
+  await loadCadastros();
+}
+
+async function gerarRecorrentes() {
+  const res = await sbExec(sb.rpc('gerar_recorrentes_meses', { p_meses_a_frente: 3 }), 'Gerar recorrentes');
+  toast(`${res.criados} lançamento(s) recorrente(s) gerado(s)!`);
+  await loadDashboard();
+}
+
+// === ANALISE ===
+function selectAnaliseTipo(tipo, btn) {
+  state.analiseTipo = tipo;
+  document.querySelectorAll('#analisePills .pill').forEach((p) => p.classList.remove('active'));
+  btn.classList.add('active');
+  loadAnalise();
+}
+
+async function loadAnalise() {
+  const ano = getSelectedMonth().slice(0, 4);
+  document.getElementById('analiseAnoBadge').textContent = ano;
+  const d = await sbExec(sb.rpc('get_analise_anual', { p_ano: ano, p_tipo: state.analiseTipo }), 'Carregar análise');
+
+  const grupos = d.grupos || [];
+  const totalGeral = grupos.reduce((a, g) => a + Number(g.total), 0) || 1;
+  const maxGrupo = Math.max(1, ...grupos.map((g) => Number(g.total)));
+  document.getElementById('analiseGruposChart').innerHTML = grupos.length
+    ? grupos.map((g) => {
+        const pct = ((Number(g.total) / totalGeral) * 100).toFixed(1);
+        const w = Math.max(3, Math.round((Number(g.total) / maxGrupo) * 100));
+        return `<div style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;font-size:0.82rem;margin-bottom:4px;"><strong>${escHtml(g.grupo)}</strong><span>${brl(g.total)} <small style="color:var(--muted);">(${pct}%)</small></span></div><div style="height:10px;background:var(--bg-elev);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${w}%;background:${g.grupo==='REVISAR'?'var(--amber)':(state.analiseTipo==='RECEITA'?'var(--green)':'var(--blue)')};"></div></div></div>`;
+      }).join('')
+    : '<p style="color:var(--muted);">Sem dados para este ano.</p>';
+
+  // Monta matriz a partir de d.linhas
+  const catMap = new Map();
+  const mesesTotais = {};
+  for (let m = 1; m <= 12; m++) mesesTotais[String(m).padStart(2, '0')] = 0;
+  for (const r of (d.linhas || [])) {
+    const key = `${r.grupo}|${r.categoria}`;
+    if (!catMap.has(key)) {
+      const meses = {};
+      for (let m = 1; m <= 12; m++) meses[String(m).padStart(2, '0')] = 0;
+      catMap.set(key, { grupo: r.grupo, categoria: r.categoria, meses, total: 0 });
+    }
+    const obj = catMap.get(key);
+    obj.meses[r.mes_num] = +(obj.meses[r.mes_num] + Number(r.total)).toFixed(2);
+    obj.total = +(obj.total + Number(r.total)).toFixed(2);
+    mesesTotais[r.mes_num] = +(mesesTotais[r.mes_num] + Number(r.total)).toFixed(2);
+  }
+  const matriz = [...catMap.values()].sort((a, b) => b.total - a.total);
+  const mesesLbl = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  const headerHtml = `<thead><tr><th>Grupo / Categoria</th>${mesesLbl.map((m) => `<th style="text-align:right;">${m}</th>`).join('')}<th style="text-align:right;">Total</th></tr></thead>`;
+  const bodyRows = matriz.map((row) => {
+    const cells = [];
+    for (let m = 1; m <= 12; m++) {
+      const v = row.meses[String(m).padStart(2, '0')] || 0;
+      cells.push(`<td style="text-align:right;opacity:${v > 0 ? 1 : 0.4};">${v > 0 ? v.toFixed(0) : '-'}</td>`);
+    }
+    return `<tr><td><span class="badge badge-blue" style="margin-right:4px;">${escHtml(row.grupo)}</span><strong>${escHtml(row.categoria)}</strong></td>${cells.join('')}<td style="text-align:right;font-weight:700;">${brl(row.total)}</td></tr>`;
+  }).join('');
+  document.getElementById('analiseMatrizTable').innerHTML = `${headerHtml}<tbody>${bodyRows}</tbody>`;
+
+  const pend = d.pendentes_classificacao || [];
+  document.getElementById('classificarCount').textContent = `${pend.length} itens`;
+  const catOpts = state.categorias.filter((c) => c.ativo && c.tipo === 'DESPESA').map((c) => `<option value="${c.id}">${escHtml(c.grupo)} > ${escHtml(c.nome)}</option>`).join('');
+  document.getElementById('classificarBody').innerHTML = pend.length
+    ? pend.map((p) => `<tr><td>${fmtDate(p.data_compra)}</td><td><strong>${escHtml(p.descricao)}</strong></td><td><small style="color:var(--muted);">${escHtml(p.conta_nome || '-')}</small></td><td class="text-red">${brl(p.valor_parcela)}</td><td><select id="cat-sel-${p.id}"><option value="${p.categoria_id}" selected>${escHtml(p.categoria_nome)}</option>${catOpts}</select></td><td><button class="btn btn-sm btn-green" onclick="reclassificarItem(${p.id})">Salvar</button></td></tr>`).join('')
+    : '<tr><td colspan="6" style="color:var(--green);">Tudo classificado!</td></tr>';
+}
+
+async function reclassificarItem(id) {
+  const catId = Number(document.getElementById(`cat-sel-${id}`).value);
+  await sbExec(sb.from('lancamentos').update({ categoria_id: catId }).eq('id', id), 'Reclassificar');
+  toast('Reclassificado!');
+  loadAnalise();
+  loadDashboard();
 }
 
 // === ESTOQUE ===
 function selectLocal(local, btn) {
   state.localEstoque = local;
-  document.querySelectorAll('#localPills .pill').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('#localPills .pill').forEach((p) => p.classList.remove('active'));
   btn.classList.add('active');
   loadEstoque();
 }
@@ -381,24 +1056,24 @@ function selectLocal(local, btn) {
 async function loadEstoque() {
   let query = sb.from('estoque_produtos').select('*').eq('ativo', true).order('quantidade_atual').order('nome');
   if (state.localEstoque !== 'TODOS') query = query.eq('local_estoque', state.localEstoque);
-  const { data } = await query;
+  const data = await sbExec(query, 'Carregar estoque');
   const q = norm(document.getElementById('estoqueSearch').value);
-  const rows = (data || []).filter(p => !q || norm(p.nome).includes(q));
+  const rows = (data || []).filter((p) => !q || norm(p.nome).includes(q));
   const grid = document.getElementById('estoqueGrid');
   if (!rows.length) {
     grid.innerHTML = '<div class="card" style="grid-column:1/-1;"><p style="color:var(--muted);">Nenhum item aqui ainda.</p></div>';
     return;
   }
-  grid.innerHTML = rows.map(p => `
+  grid.innerHTML = rows.map((p) => `
     <div class="stock-card ${p.quantidade_atual <= 0 ? 'empty' : (p.quantidade_atual <= p.quantidade_minima ? 'low' : '')}">
       <div style="display:flex; justify-content:space-between;">
-        <div><strong>${p.nome}</strong><div style="font-size:0.74rem; color:var(--muted);">${localLabel(p.local_estoque)} | Unit: ${brl(p.ultimo_preco)}</div></div>
-        <span class="badge ${p.quantidade_atual <= 0 ? 'badge-red' : 'badge-green'}">${p.quantidade_atual} ${p.unidade}</span>
+        <div><strong>${escHtml(p.nome)}</strong><div style="font-size:0.74rem; color:var(--muted);">${localLabel(p.local_estoque)} | Unit: ${brl(p.ultimo_preco)}</div></div>
+        <span class="badge ${p.quantidade_atual <= 0 ? 'badge-red' : 'badge-green'}">${p.quantidade_atual} ${escHtml(p.unidade)}</span>
       </div>
       <div class="stock-actions">
-        <button class="btn btn-sm btn-ghost" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${p.nome}', '${p.local_estoque}', '${p.unidade}', ${p.ultimo_preco}, -1)">-1</button>
-        <button class="btn btn-sm btn-ghost" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${p.nome}', '${p.local_estoque}', '${p.unidade}', ${p.ultimo_preco}, 1)">+1</button>
-        <button class="btn btn-sm btn-red" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${p.nome}', '${p.local_estoque}', '${p.unidade}', ${p.ultimo_preco}, 0)">Acabou</button>
+        <button class="btn btn-sm btn-ghost" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${escHtml(p.nome)}', '${p.local_estoque}', '${escHtml(p.unidade)}', ${p.ultimo_preco}, -1)">-1</button>
+        <button class="btn btn-sm btn-ghost" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${escHtml(p.nome)}', '${p.local_estoque}', '${escHtml(p.unidade)}', ${p.ultimo_preco}, 1)">+1</button>
+        <button class="btn btn-sm btn-red" onclick="movEstoque(${p.id}, ${p.quantidade_atual}, ${p.quantidade_minima}, '${escHtml(p.nome)}', '${p.local_estoque}', '${escHtml(p.unidade)}', ${p.ultimo_preco}, 0)">Acabou</button>
       </div>
     </div>
   `).join('');
@@ -406,11 +1081,17 @@ async function loadEstoque() {
 
 async function movEstoque(id, atual, min, nome, local, un, preco, delta) {
   const nova = delta === 0 ? 0 : Math.max(0, +(Number(atual) + delta).toFixed(3));
-  await sb.from('estoque_produtos').update({ quantidade_atual: nova, updated_at: new Date().toISOString() }).eq('id', id);
+  const qtdMov = delta === 0 ? Number(atual) : Math.abs(delta);
+  await sbExec(sb.from('estoque_produtos').update({ quantidade_atual: nova, updated_at: new Date().toISOString() }).eq('id', id), 'Atualizar estoque');
+  await sbExec(sb.from('estoque_movimentacoes').insert({
+    produto_id: id, tipo: delta > 0 ? 'ENTRADA' : 'SAIDA', quantidade: qtdMov, unidade: un,
+    valor_unitario: preco || 0, valor_total: +(qtdMov * (preco || 0)).toFixed(2), data: state.hoje,
+    obs: delta === 0 ? 'MARCADO COMO ACABOU' : 'MOVIMENTO RAPIDO'
+  }), 'Registrar movimentação estoque');
   if (nova <= Number(min)) {
-    const { data: ex } = await sb.from('lista_compras').select('id').eq('produto_id', id).eq('comprado', false);
+    const ex = await sbExec(sb.from('lista_compras').select('id').eq('produto_id', id).eq('comprado', false), 'Verificar lista');
     if (!ex || !ex.length) {
-      await sb.from('lista_compras').insert({ produto_id: id, nome_item: nome, local_estoque: local, quantidade: 1, unidade: un, preco_estimado: preco || 0, automatico: true });
+      await sbExec(sb.from('lista_compras').insert({ produto_id: id, nome_item: nome, local_estoque: local, quantidade: 1, unidade: un, preco_estimado: preco || 0, automatico: true }), 'Adicionar lista');
     }
   }
   toast(delta === 0 ? 'Enviado para Lista de Mercado!' : 'Estoque atualizado!');
@@ -429,7 +1110,7 @@ function openEstoqueModal() {
 async function salvarEstoqueModal() {
   const nome = norm(document.getElementById('meNome').value);
   if (!nome) return toast('Informe o produto.', true);
-  await sb.from('estoque_produtos').insert({
+  await sbExec(sb.from('estoque_produtos').insert({
     nome,
     local_estoque: document.getElementById('meLocal').value,
     unidade: document.getElementById('meUn').value,
@@ -437,24 +1118,23 @@ async function salvarEstoqueModal() {
     quantidade_minima: Number(document.getElementById('meMin').value) || 1,
     ultimo_preco: Number(document.getElementById('mePreco').value) || 0,
     data_validade: document.getElementById('meValidade').value || null
-  });
+  }), 'Salvar estoque');
   closeModal('modalEstoque');
   toast('Item salvo!');
   loadEstoque();
 }
 
-// === LISTA DE MERCADO ===
+// === LISTA DE MERCADO (com forma_pagamento obrigatoria) ===
 async function loadListaCompras() {
-  const { data } = await sb.from('lista_compras').select('*').order('comprado').order('nome_item');
-  const rows = data || [];
+  const rows = await sbExec(sb.from('lista_compras').select('*').order('comprado').order('nome_item'), 'Carregar lista') || [];
   const est = rows.reduce((a, r) => a + Number(r.quantidade) * Number(r.preco_estimado || 0), 0);
   document.getElementById('listaResumo').textContent = `${rows.length} itens | Est: ${brl(est)}`;
   document.getElementById('listaItems').innerHTML = rows.length
-    ? rows.map(r => `
+    ? rows.map((r) => `
       <div class="list-row">
         <label style="display:flex; align-items:center; gap:10px; flex:1;">
           <input type="checkbox" ${r.comprado ? 'checked' : ''} onchange="toggleLista(${r.id}, this.checked)" style="width:18px;height:18px;" />
-          <span style="${r.comprado ? 'text-decoration:line-through;color:var(--muted);' : ''}"><strong>${r.nome_item}</strong> (${r.quantidade} ${r.unidade})<div style="font-size:0.74rem;color:var(--muted);">${localLabel(r.local_estoque)} | ${brl(r.preco_estimado * r.quantidade)}</div></span>
+          <span style="${r.comprado ? 'text-decoration:line-through;color:var(--muted);' : ''}"><strong>${escHtml(r.nome_item)}</strong> (${r.quantidade} ${escHtml(r.unidade)})<div style="font-size:0.74rem;color:var(--muted);">${localLabel(r.local_estoque)} | ${brl(r.preco_estimado * r.quantidade)}</div></span>
         </label>
         <button class="btn btn-sm btn-red" onclick="delLista(${r.id})">X</button>
       </div>
@@ -465,50 +1145,52 @@ async function loadListaCompras() {
 async function addListaItem() {
   const nome = norm(document.getElementById('listaNome').value);
   if (!nome) return;
-  await sb.from('lista_compras').insert({
+  await sbExec(sb.from('lista_compras').insert({
     nome_item: nome,
     local_estoque: document.getElementById('listaLocal').value,
     quantidade: Number(document.getElementById('listaQtd').value) || 1,
     preco_estimado: Number(document.getElementById('listaPreco').value) || 0
-  });
+  }), 'Adicionar item lista');
   document.getElementById('listaNome').value = '';
   loadListaCompras();
 }
 
 async function toggleLista(id, val) {
-  await sb.from('lista_compras').update({ comprado: val }).eq('id', id);
+  await sbExec(sb.from('lista_compras').update({ comprado: val }).eq('id', id), 'Atualizar lista');
   loadListaCompras();
 }
 
 async function delLista(id) {
-  await sb.from('lista_compras').delete().eq('id', id);
+  await sbExec(sb.from('lista_compras').delete().eq('id', id), 'Remover item lista');
   loadListaCompras();
 }
 
 async function finalizarListaCompras() {
-  const { data: marcados } = await sb.from('lista_compras').select('*').eq('comprado', true);
+  const marcados = await sbExec(sb.from('lista_compras').select('*').eq('comprado', true), 'Ler carrinho');
   if (!marcados || !marcados.length) return toast('Marque os itens no carrinho primeiro.', true);
   const total = +marcados.reduce((a, m) => a + Number(m.quantidade) * Number(m.preco_estimado || 0), 0).toFixed(2);
   await salvarCompraComItens({
     descricao: `COMPRA MERCADO - ${norm(document.getElementById('listaEstabelecimento').value)}`,
-    data: new Date().toISOString().slice(0, 10),
+    data: state.hoje,
+    forma_pagamento: document.getElementById('listaForma').value,
     conta_id: Number(document.getElementById('listaContaFinalizar').value),
     total,
-    itens: marcados.map(m => ({
+    origem: 'LISTA_COMPRAS',
+    itens: marcados.map((m) => ({
       nome_item: m.nome_item, quantidade: Number(m.quantidade), unidade: m.unidade,
       valor_unitario: Number(m.preco_estimado || 0), valor_total: +(Number(m.quantidade) * Number(m.preco_estimado || 0)).toFixed(2),
       local_estoque: m.local_estoque
     }))
   });
-  await sb.from('lista_compras').delete().eq('comprado', true);
+  await sbExec(sb.from('lista_compras').delete().eq('comprado', true), 'Limpar carrinho');
   toast('Compra lançada e estoque abastecido!');
   loadListaCompras();
   loadDashboard();
 }
 
-// === OCR DE NOTA FISCAL NO IPHONE (TESSERACT.JS NO BROWSER) ===
+// === NOTA FISCAL ===
 function parseCupomClient(texto) {
-  const lines = String(texto || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const lines = String(texto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const itens = [];
   for (const line of lines) {
     const m = line.match(/^(?:\d+\s+)?([A-Za-zÀ-ÿ0-9\s./%-]{3,}?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UN|KG|G|L|ML|PCT|CX|DZ)?\s*[xX*]\s*(\d+[.,]\d{2})(?:\s+(\d+[.,]\d{2}))?$/);
@@ -533,7 +1215,7 @@ function parseCupomClient(texto) {
 async function lerFotoNoNavegador() {
   const input = document.getElementById('notaFileInput');
   if (!input.files.length) return;
-  toast('Lendo nota fiscal no seu celular (aguarde alguns segundos)...');
+  toast('Lendo nota fiscal no seu celular...');
   const { data: { text } } = await window.Tesseract.recognize(input.files[0], 'por');
   document.getElementById('notaTextoLivre').value = text;
   extrairTextoNota();
@@ -544,19 +1226,20 @@ function extrairTextoNota() {
   state.notaItens = parseCupomClient(txt);
   document.getElementById('notaPreviewArea').style.display = 'block';
   document.getElementById('notaDesc').value = 'COMPRA DO MES - SUPERMERCADO';
-  document.getElementById('notaData').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('notaData').value = state.hoje;
+  syncContaCartaoSelect('notaForma', 'notaConta', 'notaContaLabel');
   const tot = state.notaItens.reduce((a, i) => a + i.valor_total, 0);
   document.getElementById('notaTotal').value = tot.toFixed(2);
   drawNotaRows();
-  toast(`${state.notaItens.length} itens encontrados para conferência.`);
+  toast(`${state.notaItens.length} itens encontrados.`);
 }
 
 function drawNotaRows() {
   document.getElementById('notaItemsBody').innerHTML = state.notaItens.map((it, idx) => `
     <tr>
-      <td><input class="input" value="${it.nome_item}" onchange="state.notaItens[${idx}].nome_item=norm(this.value)" /></td>
+      <td><input class="input" value="${escHtml(it.nome_item)}" onchange="state.notaItens[${idx}].nome_item=norm(this.value)" /></td>
       <td style="width:65px;"><input class="input" type="number" step="0.1" value="${it.quantidade}" onchange="state.notaItens[${idx}].quantidade=Number(this.value)" /></td>
-      <td style="width:60px;"><input class="input" value="${it.unidade}" onchange="state.notaItens[${idx}].unidade=norm(this.value)" /></td>
+      <td style="width:60px;"><input class="input" value="${escHtml(it.unidade)}" onchange="state.notaItens[${idx}].unidade=norm(this.value)" /></td>
       <td style="width:82px;"><input class="input" type="number" step="0.01" value="${it.valor_unitario}" onchange="state.notaItens[${idx}].valor_unitario=Number(this.value)" /></td>
       <td style="width:82px;"><input class="input" type="number" step="0.01" value="${it.valor_total}" onchange="state.notaItens[${idx}].valor_total=Number(this.value)" /></td>
       <td><select onchange="state.notaItens[${idx}].local_estoque=this.value">
@@ -575,66 +1258,80 @@ function addNotaRow() {
   drawNotaRows();
 }
 
-async function salvarCompraComItens({ descricao, data, conta_id, total, itens }) {
-  const catM = state.categorias.find(c => c.nome === 'SUPERMERCADO');
-  const cod = `FIN-${Date.now().toString().slice(-6)}`;
-  const { data: lanc, error } = await sb.from('lancamentos').insert({
-    codigo: cod, id_origem: cod, data, tipo: 'DESPESA', categoria_id: catM ? catM.id : null,
-    descricao: norm(descricao), valor_total: total, qtd_parcelas: 1, valor_parcela: total,
-    parcela_num: 1, parcela_label: '1/1', conta_id, rel_estoque: true, data_vencimento: data,
-    status: 'PAGO', data_pagamento: data, origem_importacao: 'NOTA_FISCAL'
-  }).select().single();
-  if (error) throw error;
+async function salvarCompraComItens({ descricao, data, forma_pagamento, conta_id, total, origem = 'NOTA_FISCAL', itens }) {
+  const catM = state.categorias.find((c) => c.nome === 'SUPERMERCADO');
+  const res = await sbExec(
+    sb.rpc('criar_lancamento_parcelado', {
+      p_tipo: 'DESPESA',
+      p_descricao: norm(descricao),
+      p_valor_total: total,
+      p_forma_pagamento: forma_pagamento,
+      p_conta_id: conta_id,
+      p_categoria_id: catM ? catM.id : null,
+      p_data_compra: data,
+      p_qtd_parcelas: 1,
+      p_origem_importacao: origem,
+      p_rel_estoque: itens.length > 0
+    }),
+    'Lançar compra'
+  );
+  const lancId = res.ids[0];
 
   for (const it of itens) {
     if (!it.nome_item) continue;
-    const { data: ex } = await sb.from('estoque_produtos').select('*').eq('nome', norm(it.nome_item)).limit(1);
+    const nomeN = norm(it.nome_item);
+    const ex = await sbExec(sb.from('estoque_produtos').select('*').eq('nome', nomeN).limit(1), 'Buscar produto');
     let prodId;
     if (ex && ex.length) {
       prodId = ex[0].id;
-      await sb.from('estoque_produtos').update({
+      await sbExec(sb.from('estoque_produtos').update({
         quantidade_atual: Number(ex[0].quantidade_atual) + Number(it.quantidade),
         ultimo_preco: Number(it.valor_unitario || 0),
         ultima_compra: data,
         local_estoque: it.local_estoque
-      }).eq('id', prodId);
+      }).eq('id', prodId), 'Atualizar produto estoque');
     } else {
-      const { data: novo } = await sb.from('estoque_produtos').insert({
-        nome: norm(it.nome_item), local_estoque: it.local_estoque, unidade: it.unidade || 'UN',
+      const novo = await sbExec(sb.from('estoque_produtos').insert({
+        nome: nomeN, local_estoque: it.local_estoque, unidade: it.unidade || 'UN',
         quantidade_atual: Number(it.quantidade), quantidade_minima: 1,
         ultimo_preco: Number(it.valor_unitario || 0), ultima_compra: data
-      }).select().single();
+      }).select().single(), 'Criar produto estoque');
       prodId = novo.id;
     }
-    await sb.from('lancamento_itens').insert({
-      lancamento_id: lanc.id, produto_id: prodId, nome_item: norm(it.nome_item),
+    await sbExec(sb.from('lancamento_itens').insert({
+      lancamento_id: lancId, produto_id: prodId, nome_item: nomeN,
       quantidade: Number(it.quantidade), unidade: it.unidade || 'UN',
       valor_unitario: Number(it.valor_unitario || 0), valor_total: Number(it.valor_total || 0),
       local_estoque: it.local_estoque
-    });
+    }), 'Salvar item da compra');
+    await sbExec(sb.from('estoque_movimentacoes').insert({
+      produto_id: prodId, lancamento_id: lancId, tipo: 'ENTRADA',
+      quantidade: Number(it.quantidade), unidade: it.unidade || 'UN',
+      valor_unitario: Number(it.valor_unitario || 0), valor_total: Number(it.valor_total || 0),
+      data, obs: 'ENTRADA VIA COMPRA'
+    }), 'Movimentar estoque');
   }
 }
 
 async function confirmarNotaCloud() {
-  try {
-    await salvarCompraComItens({
-      descricao: document.getElementById('notaDesc').value,
-      data: document.getElementById('notaData').value,
-      conta_id: Number(document.getElementById('notaConta').value),
-      total: Number(document.getElementById('notaTotal').value),
-      itens: state.notaItens
-    });
-    document.getElementById('notaPreviewArea').style.display = 'none';
-    toast('Compra lançada na nuvem e estoque atualizado!');
-    await loadDashboard();
-  } catch (e) {
-    toast(e.message, true);
-  }
+  await salvarCompraComItens({
+    descricao: document.getElementById('notaDesc').value,
+    data: document.getElementById('notaData').value,
+    forma_pagamento: document.getElementById('notaForma').value,
+    conta_id: Number(document.getElementById('notaConta').value),
+    total: Number(document.getElementById('notaTotal').value),
+    origem: 'NOTA_FISCAL',
+    itens: state.notaItens
+  });
+  document.getElementById('notaPreviewArea').style.display = 'none';
+  toast('Compra lançada na nuvem e estoque atualizado!');
+  await loadDashboard();
 }
 
 document.getElementById('globalMonth').addEventListener('change', () => {
   loadDashboard();
   if (document.getElementById('tab-financeiro').classList.contains('active')) loadFinanceiro();
+  if (document.getElementById('tab-analise').classList.contains('active')) loadAnalise();
 });
 
 // Boot inicial

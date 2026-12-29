@@ -431,3 +431,53 @@ th { color: var(--muted); font-size: 0.74rem; text-transform: uppercase; }
   background: rgba(24, 35, 60, 0.5);
   margin-bottom: 12px;
 }
+
+.error-banner {
+  display: none;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid var(--red);
+  color: #fecaca;
+  padding: 10px 14px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.error-banner.show { display: flex; }
+
+.badge-purple { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; }
+.badge-muted { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+
+.saldo-hero {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(59, 130, 246, 0.10));
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.impact-box {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0 14px;
+  font-size: 0.86rem;
+}
+
+.hist-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+  font-size: 0.78rem;
+}
+
+.chk-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  padding: 6px 0;
+}
+.chk-row input[type="checkbox"] { width: 17px; height: 17px; }
