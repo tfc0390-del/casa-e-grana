@@ -171,25 +171,39 @@ async function loadDashboard() {
       const desp = daConta.filter(l => l.tipo === 'DESPESA' && l.status === 'PAGO').reduce((a, l) => a + Number(l.valor_parcela), 0);
       return { ...c, saldo_atual: Number(c.saldo_inicial || 0) + rec - desp };
     }
-    const usado = daConta.filter(l => l.tipo === 'DESPESA' && l.status === 'PENDENTE').reduce((a, l) => a + Number(l.valor_parcela), 0);
-    return { ...c, limite_usado: usado, limite_disponivel: Math.max(0, Number(c.limite || 0) - usado) };
+    const pends = daConta.filter(l => l.status === 'PENDENTE');
+    const vencs = pends.map(l => l.data_vencimento).filter(Boolean).sort();
+    const prox = vencs[0] || null;
+    let fatAtual = 0;
+    let parcFut = 0;
+    if (prox) {
+      const fDesp = pends.filter(l => l.tipo === 'DESPESA' && l.data_vencimento === prox).reduce((a, l) => a + Number(l.valor_parcela), 0);
+      const fRec = pends.filter(l => l.tipo === 'RECEITA' && l.data_vencimento === prox).reduce((a, l) => a + Number(l.valor_parcela), 0);
+      fatAtual = +(fDesp - fRec).toFixed(2);
+      parcFut = +pends.filter(l => l.tipo === 'DESPESA' && l.data_vencimento > prox).reduce((a, l) => a + Number(l.valor_parcela), 0).toFixed(2);
+    }
+    const usado = +(fatAtual + parcFut).toFixed(2);
+    return { ...c, fatura_atual: fatAtual, parcelas_futuras: parcFut, limite_usado: usado, limite_disponivel: Math.max(0, Number(c.limite || 0) - usado) };
   });
 
   const totalCaixa = contasCalc.filter(c => c.tipo === 'CONTA').reduce((a, c) => a + c.saldo_atual, 0);
   const limTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + Number(c.limite || 0), 0);
   const limUsado = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + c.limite_usado, 0);
+  const fatAtualTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + (c.fatura_atual || 0), 0);
+  const parcFutTot = contasCalc.filter(c => c.tipo === 'CARTAO').reduce((a, c) => a + (c.parcelas_futuras || 0), 0);
 
-  const doMes = state.lancamentos.filter(l => (l.data_vencimento || '').startsWith(mes));
+  const reais = state.lancamentos.filter(l => !l.eh_transferencia);
+  const doMes = reais.filter(l => (l.data_vencimento || '').startsWith(mes));
   const recMes = doMes.filter(l => l.tipo === 'RECEITA').reduce((a, l) => a + Number(l.valor_parcela), 0);
   const despMes = doMes.filter(l => l.tipo === 'DESPESA').reduce((a, l) => a + Number(l.valor_parcela), 0);
 
-  const doAno = state.lancamentos.filter(l => (l.data_vencimento || '').startsWith(ano));
+  const doAno = reais.filter(l => (l.data_vencimento || '').startsWith(ano));
   const recAno = doAno.filter(l => l.tipo === 'RECEITA').reduce((a, l) => a + Number(l.valor_parcela), 0);
   const despAno = doAno.filter(l => l.tipo === 'DESPESA').reduce((a, l) => a + Number(l.valor_parcela), 0);
 
   document.getElementById('kpiCards').innerHTML = `
     <div class="card"><div class="card-title">Total em Caixa</div><div class="kpi-value ${totalCaixa >= 0 ? 'text-green' : 'text-red'}">${brl(totalCaixa)}</div><div class="kpi-sub">Contas ativas</div></div>
-    <div class="card"><div class="card-title">Cartão de Crédito</div><div class="kpi-value text-amber">${brl(limUsado)}</div><div class="kpi-sub">Disp: ${brl(Math.max(0, limTot - limUsado))}</div></div>
+    <div class="card"><div class="card-title">Fatura Atual (Cartão)</div><div class="kpi-value text-amber">${brl(fatAtualTot)}</div><div class="kpi-sub">Futuras: ${brl(parcFutTot)} | Disp: ${brl(Math.max(0, limTot - limUsado))}</div></div>
     <div class="card"><div class="card-title">Saldo ${mes}</div><div class="kpi-value ${recMes - despMes >= 0 ? 'text-green' : 'text-red'}">${brl(recMes - despMes)}</div><div class="kpi-sub">+${brl(recMes)} | -${brl(despMes)}</div></div>
     <div class="card"><div class="card-title">Acumulado ${ano}</div><div class="kpi-value text-blue">${brl(recAno - despAno)}</div><div class="kpi-sub">+${brl(recAno)} | -${brl(despAno)}</div></div>
   `;
