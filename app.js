@@ -5,6 +5,7 @@ const state = {
   contas: [],
   categorias: [],
   recorrencias: [],
+  faturas: [],
   lancamentosCache: [],
   localEstoque: 'TODOS',
   analiseTipo: 'DESPESA',
@@ -250,7 +251,11 @@ function refreshAllAccountSelects() {
 
   syncContaCartaoSelect('listaForma', 'listaContaFinalizar', 'listaContaLabel');
   syncContaCartaoSelect('notaForma', 'notaConta', 'notaContaLabel');
-  document.getElementById('mcContaPag').innerHTML = `<option value="">Nenhuma</option>${buildContasOptgroupHtml(false, 'CONTA')}`;
+  syncContaCartaoSelect('faturaForma', 'faturaConta', 'faturaContaLabel');
+  const contasOpts = buildContasOptgroupHtml(false, 'CONTA');
+  document.getElementById('mcContaPag').innerHTML = `<option value="">Nenhuma</option>${contasOpts}`;
+  document.getElementById('mpfContaOrigem').innerHTML = contasOpts;
+  document.getElementById('fatCartaoFilter').innerHTML = `<option value="">Todos os cartões</option>${buildContasOptgroupHtml(false, 'CARTAO')}`;
 }
 
 async function loadBaseData() {
@@ -284,27 +289,33 @@ async function loadDashboard() {
 
   const sg = d.saldo_geral;
   const diffProj = +(Number(sg.total_contas_projetado) - Number(sg.total_contas)).toFixed(2);
+  const revQtd = Number(d.revisar_forma_qtd || 0);
+  const badgeRev = document.getElementById('badgeRevisarForma');
+  if (badgeRev) {
+    badgeRev.textContent = String(revQtd);
+    badgeRev.style.display = revQtd > 0 ? 'inline-block' : 'none';
+  }
 
   document.getElementById('kpiCards').innerHTML = `
-    <div class="card saldo-hero">
-      <div class="card-title">Saldo Geral Líquido</div>
-      <div class="kpi-value ${sg.saldo_geral_liquido >= 0 ? 'text-green' : 'text-red'}">${brl(sg.saldo_geral_liquido)}</div>
-      <div class="kpi-sub">Contas (${brl(sg.total_contas)}) - Gastos no cartão (${brl(sg.gastos_cartao_pagar)})</div>
-    </div>
     <div class="card">
-      <div class="card-title">Total em Contas (Hoje)</div>
+      <div class="card-title">Total em Contas Hoje</div>
       <div class="kpi-value ${sg.total_contas >= 0 ? 'text-green' : 'text-red'}">${brl(sg.total_contas)}</div>
       <div class="kpi-sub">Projetado: ${brl(sg.total_contas_projetado)}${diffProj !== 0 ? ` (${diffProj > 0 ? '+' : ''}${brl(diffProj)})` : ''}</div>
     </div>
     <div class="card">
-      <div class="card-title">Gastos no Cartão a Pagar</div>
-      <div class="kpi-value text-amber">${brl(sg.gastos_cartao_pagar)}</div>
-      <div class="kpi-sub">Fatura atual: ${brl(sg.fatura_atual)} | Futuras: ${brl(sg.parcelas_futuras)} | Disp: ${brl(sg.limite_disponivel)}</div>
+      <div class="card-title">Fatura Atual do Cartão</div>
+      <div class="kpi-value text-amber">${brl(sg.fatura_atual)}</div>
+      <div class="kpi-sub">Próximo vencimento (ciclo atual) &bull; Limite disp: ${brl(sg.limite_disponivel)}</div>
+    </div>
+    <div class="card saldo-hero">
+      <div class="card-title">Saldo após a Fatura Atual</div>
+      <div class="kpi-value ${sg.saldo_apos_fatura_atual >= 0 ? 'text-green' : 'text-red'}">${brl(sg.saldo_apos_fatura_atual)}</div>
+      <div class="kpi-sub">Contas Hoje (${brl(sg.total_contas)}) - Fatura Atual (${brl(sg.fatura_atual)})</div>
     </div>
     <div class="card">
-      <div class="card-title">Resultado ${mes} (Competência)</div>
-      <div class="kpi-value ${d.resumo_mes.saldo >= 0 ? 'text-green' : 'text-red'}">${brl(d.resumo_mes.saldo)}</div>
-      <div class="kpi-sub">+${brl(d.resumo_mes.receitas)} | -${brl(d.resumo_mes.despesas)}</div>
+      <div class="card-title">Comprometido Futuro (Parcelas)</div>
+      <div class="kpi-value text-blue">${brl(sg.comprometido_futuro)}</div>
+      <div class="kpi-sub">Informativo (não subtrai do saldo de hoje) &bull; Mês ${mes}: ${brl(d.resumo_mes.saldo)}</div>
     </div>
   `;
 
@@ -329,15 +340,18 @@ async function loadDashboard() {
   const cartoes = state.contas.filter((c) => c.ativo && c.tipo === 'CARTAO');
   document.getElementById('cartoesList').innerHTML = cartoes.length
     ? cartoes.map((c) => `
-        <div class="list-row" style="cursor:pointer;" onclick="openContaModal(${c.id})">
-          <div>
-            <strong>${escHtml(c.nome)}</strong>
+        <div class="list-row">
+          <div style="cursor:pointer;" onclick="openContaModal(${c.id})">
+            <strong>${escHtml(c.nome)}</strong> <span class="badge badge-blue">Ciclo ${escHtml(c.ciclo_atual || '-')}</span>
             <div style="font-size:0.74rem; color:var(--muted);">
-              Fatura atual: ${brl(c.fatura_atual)} | Futuras: ${brl(c.parcelas_futuras)}<br/>
+              Fatura atual: <strong>${brl(c.fatura_atual)}</strong> | Comprometido futuro: ${brl(c.parcelas_futuras)}<br/>
               Limite ${brl(c.limite)} | Disp: ${brl(c.limite_disponivel)} | Fecha ${c.dia_fechamento || '-'} / Vence ${c.dia_vencimento || '-'}
             </div>
           </div>
-          <strong class="text-amber">${brl(c.limite_usado)}</strong>
+          <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
+            <strong class="text-amber">${brl(c.fatura_atual)}</strong>
+            ${Number(c.fatura_atual) > 0 && c.fatura_atual_id ? `<button class="btn btn-sm btn-green" onclick="abrirPagarFaturaPorId(${c.fatura_atual_id})">Pagar Fatura</button>` : ''}
+          </div>
         </div>
       `).join('')
     : '<p style="color:var(--muted); font-size:0.84rem;">Nenhum cartão cadastrado.</p>';
@@ -412,6 +426,7 @@ async function loadFinanceiro() {
     }
     if (conta) query = query.eq('conta_id', Number(conta));
     if (forma) query = query.eq('forma_pagamento', forma);
+    if (document.getElementById('finRevisarForma')?.checked) query = query.eq('forma_pagamento_revisar', true);
     if (status) query = query.eq('status', status);
     else query = query.neq('status', 'CANCELADO');
     if (tipo) query = query.eq('tipo', tipo);
@@ -443,6 +458,7 @@ async function loadFinanceiro() {
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <strong style="${isCancel ? 'text-decoration:line-through;' : ''}">${escHtml(r.descricao)}</strong>
               <span class="badge badge-blue">${escHtml(r.forma_pagamento)}</span>
+              ${r.forma_pagamento_revisar ? '<span class="badge badge-amber">REVISAR FORMA</span>' : ''}
               ${r.qtd_parcelas > 1 ? `<span class="badge badge-purple">${escHtml(r.parcela_label)}</span>` : ''}
               ${r.eh_transferencia ? `<span class="badge badge-muted">TRANSF.${r.transferencia_id ? ' LIGADA' : ''}</span>` : ''}
               ${itens.length ? `<button class="badge badge-green" style="border:none; cursor:pointer;" onclick="document.getElementById('ci-${r.id}').classList.toggle('open')">${itens.length} itens &#9662;</button>` : ''}
@@ -742,14 +758,110 @@ async function confirmarExclusaoLanc() {
   if (document.getElementById('tab-financeiro').classList.contains('active')) await loadFinanceiro();
 }
 
-// === CADASTROS (CONTAS, CATEGORIAS, RECORRENTES) ===
+// === CADASTROS (CONTAS, FATURAS, CATEGORIAS, RECORRENTES) ===
 function selectCadMode(mode, btn) {
   document.querySelectorAll('#cadPills .pill').forEach((p) => p.classList.remove('active'));
-  btn.classList.add('active');
-  ['contas', 'categorias', 'recorrentes'].forEach((m) => {
-    document.getElementById(`cad-${m}`).style.display = m === mode ? 'block' : 'none';
+  if (btn) btn.classList.add('active');
+  else document.querySelector(`#cadPills .pill[data-cad="${mode}"]`)?.classList.add('active');
+  ['contas', 'faturas', 'categorias', 'recorrentes'].forEach((m) => {
+    const el = document.getElementById(`cad-${m}`);
+    if (el) el.style.display = m === mode ? 'block' : 'none';
   });
-  loadCadastros();
+  if (mode === 'faturas') loadFaturas();
+  else loadCadastros();
+}
+
+function abrirAbaFaturas() {
+  switchTab('cadastros');
+  selectCadMode('faturas');
+}
+
+async function loadFaturas() {
+  const cid = document.getElementById('fatCartaoFilter')?.value || '';
+  const rows = await sbExec(sb.rpc('get_faturas_cartao', { p_cartao_id: cid ? Number(cid) : null }), 'Carregar faturas') || [];
+  state.faturas = rows;
+  const box = document.getElementById('faturasList');
+  if (!rows.length) {
+    box.innerHTML = '<p style="color:var(--muted); font-size:0.84rem;">Nenhuma fatura registrada.</p>';
+    return;
+  }
+  const stBadge = (s) => s === 'PAGA' ? 'badge-green' : (s === 'PAGA_PARCIAL' ? 'badge-blue' : (s === 'FECHADA' ? 'badge-red' : 'badge-amber'));
+  box.innerHTML = rows.map((f) => `
+    <div class="lanc-card">
+      <div class="lanc-header">
+        <div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>${escHtml(f.cartao_nome)} &bull; Ciclo ${escHtml(f.ciclo)}</strong>
+            ${f.eh_fatura_atual ? '<span class="badge badge-amber">FATURA ATUAL</span>' : ''}
+            <span class="badge ${stBadge(f.status)}">${escHtml(f.status)}</span>
+            <button class="badge badge-blue" style="border:none; cursor:pointer;" onclick="document.getElementById('fat-det-${f.id}').classList.toggle('open')">${(f.itens || []).length} itens &#9662;</button>
+          </div>
+          <div style="font-size:0.75rem; color:var(--muted); margin-top:3px;">
+            Fech: ${fmtDate(f.data_fechamento)} | Venc: ${fmtDate(f.data_vencimento)} | Total: <strong>${brl(f.valor_total)}</strong> | Pago: ${brl(f.valor_pago)} | Restante: <strong class="${Number(f.valor_restante) > 0 ? 'text-amber' : 'text-green'}">${brl(f.valor_restante)}</strong>
+          </div>
+        </div>
+        <div>
+          ${Number(f.valor_restante) > 0 ? `<button class="btn btn-sm btn-green" onclick="openPagarFaturaModal(${f.id})">Pagar Fatura</button>` : '<span class="badge badge-green">Quitada</span>'}
+        </div>
+      </div>
+      <div class="lanc-items-box" id="fat-det-${f.id}">
+        ${(f.pagamentos || []).length ? `<div style="margin-bottom:8px;"><div style="font-size:0.74rem; color:var(--green); margin-bottom:4px;">Pagamentos (transferências):</div>${f.pagamentos.map((p) => `<div class="item-chip"><span>${fmtDate(p.data_pagamento)} &bull; De ${escHtml(p.conta_origem_nome || '-')}</span><strong class="text-green">${brl(p.valor)}</strong></div>`).join('')}</div>` : ''}
+        <div class="item-chip-list">
+          ${(f.itens || []).map((it) => `<div class="item-chip"><span><strong>${escHtml(it.descricao)}</strong> (${escHtml(it.parcela_label)})<br><small style="color:var(--muted);">${fmtDate(it.data_compra)} | ${escHtml(it.categoria_nome)} | ${escHtml(it.status)}</small></span><strong class="${it.tipo === 'RECEITA' ? 'text-green' : 'text-red'}">${it.tipo === 'RECEITA' ? '-' : ''}${brl(it.valor_parcela)}</strong></div>`).join('')}
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function abrirPagarFaturaPorId(faturaId) {
+  await loadFaturas();
+  openPagarFaturaModal(faturaId);
+}
+
+function openPagarFaturaModal(faturaId) {
+  const f = state.faturas.find((x) => x.id === faturaId);
+  if (!f) return;
+  document.getElementById('mpfFaturaId').value = f.id;
+  document.getElementById('mpfRestanteMax').value = f.valor_restante;
+  document.getElementById('mpfTitle').textContent = `Pagar Fatura ${f.cartao_nome} (${f.ciclo})`;
+  document.getElementById('mpfResumo').innerHTML = `
+    <div><strong>Total:</strong> ${brl(f.valor_total)} | <strong>Já pago:</strong> ${brl(f.valor_pago)} | <strong>Restante:</strong> <span class="text-amber">${brl(f.valor_restante)}</span></div>
+    <div style="font-size:0.78rem; color:var(--muted); margin-top:4px;">Vencimento: ${fmtDate(f.data_vencimento)} &bull; Cria transferência conta &rarr; cartão sem aumentar o gasto do mês.</div>
+  `;
+  document.getElementById('mpfContaOrigem').innerHTML = buildContasOptgroupHtml(false, 'CONTA');
+  if (f.conta_pagamento_padrao_id) document.getElementById('mpfContaOrigem').value = String(f.conta_pagamento_padrao_id);
+  document.getElementById('mpfValor').value = Number(f.valor_restante).toFixed(2);
+  document.getElementById('mpfData').value = state.hoje;
+  document.getElementById('mpfObs').value = '';
+  atualizarPreviewRestanteFatura();
+  openModal('modalPagarFatura');
+}
+
+function atualizarPreviewRestanteFatura() {
+  const max = Number(document.getElementById('mpfRestanteMax').value || 0);
+  const val = Number(document.getElementById('mpfValor').value || 0);
+  const rest = +(max - val).toFixed(2);
+  const el = document.getElementById('mpfPreviewRestante');
+  if (val <= 0) el.textContent = 'Informe um valor maior que zero.';
+  else if (val > max + 0.001) el.textContent = `Valor excede o restante (${brl(max)}).`;
+  else if (rest === 0) el.textContent = 'Pagamento integral: fatura quitada e itens baixados para PAGO.';
+  else el.textContent = `Pagamento parcial: restará ${brl(rest)} em aberto.`;
+}
+
+async function confirmarPagarFatura() {
+  const id = Number(document.getElementById('mpfFaturaId').value);
+  const res = await sbExec(sb.rpc('pagar_fatura', {
+    p_fatura_id: id,
+    p_conta_origem_id: Number(document.getElementById('mpfContaOrigem').value),
+    p_valor: Number(document.getElementById('mpfValor').value || 0),
+    p_data_pagamento: document.getElementById('mpfData').value,
+    p_obs: norm(document.getElementById('mpfObs').value)
+  }), 'Pagar fatura');
+  closeModal('modalPagarFatura');
+  toast(`Pagamento de ${brl(res.valor_pago_agora)} registrado! Restante: ${brl(res.fatura.valor_restante)}.`);
+  await loadDashboard();
+  if (document.getElementById('cad-faturas').style.display !== 'none') await loadFaturas();
 }
 
 async function loadCadastros() {
@@ -1188,7 +1300,100 @@ async function finalizarListaCompras() {
   loadDashboard();
 }
 
-// === NOTA FISCAL ===
+// === NOTA FISCAL E CONCILIACAO DE FATURA/EXTRATO ===
+function selectImportMode(mode, btn) {
+  document.querySelectorAll('#importPills .pill').forEach((p) => p.classList.remove('active'));
+  btn.classList.add('active');
+  ['nota', 'fatura'].forEach((m) => {
+    document.getElementById(`imp-${m}`).style.display = m === mode ? 'block' : 'none';
+  });
+  if (mode === 'fatura') syncContaCartaoSelect('faturaForma', 'faturaConta', 'faturaContaLabel');
+}
+
+function parseLinhasFaturaCloud(texto) {
+  const raw = String(texto || '');
+  const itens = [];
+  // OFX simples (<STMTTRN>)
+  if (/<STMTTRN>/i.test(raw)) {
+    const blocks = raw.split(/<STMTTRN>/i).slice(1);
+    for (const b of blocks) {
+      const dtM = b.match(/<DTPOSTED>(\d{4})(\d{2})(\d{2})/i);
+      const valM = b.match(/<TRNAMT>([-+]?\d+(?:[.,]\d+)?)/i);
+      const memoM = b.match(/<MEMO>([^\r\n<]+)/i) || b.match(/<NAME>([^\r\n<]+)/i);
+      if (dtM && valM && memoM) {
+        const num = Number(valM[1].replace(',', '.'));
+        if (Math.abs(num) > 0) {
+          itens.push({
+            data_compra: `${dtM[1]}-${dtM[2]}-${dtM[3]}`,
+            descricao: norm(memoM[1]),
+            valor: +Math.abs(num).toFixed(2),
+            tipo: num > 0 ? 'RECEITA' : 'DESPESA'
+          });
+        }
+      }
+    }
+    return itens;
+  }
+  // CSV ou linhas soltas (DD/MM/AAAA;DESC;VALOR ou YYYY-MM-DD,DESC,VALOR)
+  for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    if (/^data[;,]/i.test(line)) continue;
+    const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : ',');
+    const cols = line.split(sep).map((c) => c.replace(/^"|"$/g, '').trim());
+    if (cols.length >= 3) {
+      let dt = null;
+      const mBr = cols[0].match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      const mIso = cols[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (mBr) dt = `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+      else if (mIso) dt = cols[0];
+      const valStr = cols[cols.length - 1].replace(/R\$\s*/i, '').replace(/\./g, '').replace(',', '.');
+      const val = Number(valStr);
+      const desc = norm(cols.slice(1, cols.length - 1).join(' '));
+      if (dt && desc && !isNaN(val) && Math.abs(val) > 0) {
+        itens.push({ data_compra: dt, descricao: desc, valor: +Math.abs(val).toFixed(2), tipo: val < 0 ? 'DESPESA' : 'DESPESA' });
+      }
+    }
+  }
+  return itens;
+}
+
+async function lerArquivoFaturaCloud() {
+  const input = document.getElementById('faturaFileCloud');
+  if (!input.files.length) return;
+  const text = await input.files[0].text();
+  document.getElementById('faturaTextoCloud').value = text;
+  toast('Arquivo carregado! Clique em "1. Analisar e Conciliar".');
+}
+
+async function conciliarFaturaCloud(aplicar = false) {
+  const itens = parseLinhasFaturaCloud(document.getElementById('faturaTextoCloud').value);
+  if (!itens.length) return toast('Nenhum item válido encontrado (use DD/MM/AAAA;DESCRICAO;VALOR ou OFX).', true);
+  const res = await sbExec(sb.rpc('conciliar_importacao', {
+    p_conta_id: Number(document.getElementById('faturaConta').value),
+    p_forma_pagamento: document.getElementById('faturaForma').value,
+    p_itens: itens,
+    p_aplicar: aplicar,
+    p_origem: 'FATURA_IMPORT'
+  }), 'Conciliar fatura');
+  const r = res.resumo;
+  document.getElementById('btnAplicarConciliacao').style.display = !res.aplicado && r.novos > 0 ? 'inline-flex' : 'none';
+  const box = document.getElementById('conciliacaoReport');
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <span class="badge badge-green">Casados (ignorados): ${r.casados}</span>
+      <span class="badge badge-blue">${res.aplicado ? 'Criados' : 'Novos a criar'}: ${res.aplicado ? r.criados : r.novos}</span>
+      <span class="badge badge-amber">Divergentes (revisão): ${r.divergentes}</span>
+    </div>
+    ${(res.novos || []).length ? `<div style="margin-bottom:8px;"><strong style="font-size:0.8rem;">${res.aplicado ? 'Criados agora:' : 'Novos que serão criados:'}</strong>${res.novos.map((n) => `<div class="hist-item">${fmtDate(n.data_compra)} &bull; <strong>${escHtml(n.descricao)}</strong> &bull; ${brl(n.valor)}</div>`).join('')}</div>` : ''}
+    ${(res.casados || []).length ? `<div style="margin-bottom:8px;"><strong style="font-size:0.8rem; color:var(--green);">Casados (já existiam — 0 duplicidade):</strong>${res.casados.slice(0, 15).map((c) => `<div class="hist-item">${fmtDate(c.data_compra)} &bull; ${escHtml(c.descricao)} &bull; ${brl(c.valor)} <small style="color:var(--muted);">= ${escHtml(c.existente_codigo)}</small></div>`).join('')}</div>` : ''}
+    ${(res.divergentes || []).length ? `<div><strong style="font-size:0.8rem; color:var(--amber);">Divergentes (revisão manual):</strong>${res.divergentes.map((dv) => `<div class="hist-item">${fmtDate(dv.data_compra)} &bull; <strong>${escHtml(dv.descricao)}</strong> (${brl(dv.valor)})<br/><small style="color:var(--amber);">${escHtml(dv.motivo)} — Existente: ${fmtDate(dv.existente_data)} ${escHtml(dv.existente_descricao)} (${brl(dv.existente_valor)})</small></div>`).join('')}</div>` : ''}
+  `;
+  if (aplicar) {
+    toast(`Conciliação concluída: ${r.criados} criado(s), ${r.casados} casado(s), ${r.divergentes} divergente(s).`);
+    await loadDashboard();
+  }
+}
+
 function parseCupomClient(texto) {
   const lines = String(texto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const itens = [];
