@@ -7,11 +7,14 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Casa & Grana" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>Casa &amp; Grana - iPhone &amp; Nuvem</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=2026.12.29-f3.1" />
   <style>
     .auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
     .auth-box { width: 100%; max-width: 400px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px; padding: 24px; }
@@ -73,7 +76,7 @@
         <img src="./icon.svg" alt="Casa & Grana" />
         <div>
           <h1>Casa &amp; Grana</h1>
-          <span id="userEmailLabel">Conectado na nuvem</span>
+          <span id="userEmailLabel">Conectado na nuvem</span> &bull; <small id="appVersionBadge" style="color:var(--muted);">v2026.12.29-f3.1</small>
         </div>
       </div>
       <div class="month-picker">
@@ -85,6 +88,10 @@
     </header>
 
     <main class="container">
+      <div id="updateBanner" class="error-banner" style="background:rgba(245,158,11,0.16); border-color:rgba(245,158,11,0.45); color:#fde68a;">
+        <span id="updateBannerMsg">Nova versão disponível. Atualizando...</span>
+        <button class="btn btn-sm btn-amber" onclick="forcarAtualizacaoVersao()">Atualizar agora</button>
+      </div>
       <div id="errorBanner" class="error-banner">
         <span id="errorBannerMsg"></span>
         <button class="btn btn-sm btn-ghost" onclick="hideErrorBanner()">Fechar</button>
@@ -216,8 +223,36 @@
         <div class="pills" id="cadPills">
           <button class="pill active" data-cad="contas" onclick="selectCadMode('contas', this)">Contas e Cartões</button>
           <button class="pill" data-cad="faturas" onclick="selectCadMode('faturas', this)">Faturas do Cartão</button>
+          <button class="pill" data-cad="conciliacao" onclick="selectCadMode('conciliacao', this)">Conciliação</button>
           <button class="pill" data-cad="categorias" onclick="selectCadMode('categorias', this)">Categorias</button>
           <button class="pill" data-cad="recorrentes" onclick="selectCadMode('recorrentes', this)">Recorrentes</button>
+        </div>
+
+        <div id="cad-conciliacao" style="display:none;">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-title"><span>Conciliação de Saldo por Conta (Sem Alterar Histórico)</span></div>
+            <p style="font-size:0.8rem; color:var(--muted); margin-bottom:12px;">
+              Informe o saldo real do banco e a data. O sistema calcula a diferença automaticamente. Registre a divergência (sem ajuste cego) ou lance um <strong>AJUSTE com motivo obrigatório</strong>.
+            </p>
+            <div class="form-grid">
+              <div class="field"><label>Conta *</label><select id="concConta" onchange="atualizarPreviewConciliacao()"></select></div>
+              <div class="field"><label>Data de Referência *</label><input class="input" type="date" id="concData" onchange="atualizarPreviewConciliacao()" /></div>
+              <div class="field"><label>Saldo Real no Banco (R$) *</label><input class="input" type="number" step="0.01" id="concSaldoReal" placeholder="Ex: 4162.26" oninput="atualizarPreviewConciliacao()" /></div>
+            </div>
+            <div id="concPreviewBox" class="impact-box" style="margin:10px 0;"></div>
+            <div class="field" style="margin-bottom:12px;">
+              <label>Motivo / Referência do Extrato (obrigatório para lançar AJUSTE)</label>
+              <input class="input" id="concMotivo" placeholder="Ex: CONFERIDO NO EXTRATO ITAU 29/12/2026" />
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-amber" onclick="registrarConciliacao(false)">Registrar Divergência (Sem Ajuste)</button>
+              <button class="btn btn-green" onclick="registrarConciliacao(true)">Lançar AJUSTE com Motivo</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>Histórico de Conciliações</span></div>
+            <div id="concHistoricoList"></div>
+          </div>
         </div>
 
         <div id="cad-faturas" style="display:none;">
@@ -399,7 +434,11 @@
                 </select>
               </div>
               <div class="field"><label id="notaContaLabel">Conta *</label><select id="notaConta"></select></div>
-              <div class="field"><label>Total (R$)</label><input class="input" type="number" step="0.01" id="notaTotal" /></div>
+              <div class="field"><label>Desconto (R$)</label><input class="input" type="number" step="0.01" id="notaDesconto" value="0" oninput="recalcNotaCloudTotal()" /></div>
+              <div class="field"><label>Total Pago (R$)</label><input class="input" type="number" step="0.01" id="notaTotal" /></div>
+              <div class="field"><label>Chave NFC-e (44 dígitos)</label><input class="input" id="notaNfceChave" placeholder="Auto OCR/QR" /></div>
+              <div class="field"><label>CNPJ Emitente</label><input class="input" id="notaNfceCnpj" placeholder="Opcional" /></div>
+              <div class="field"><label>Número NFC-e</label><input class="input" id="notaNfceNumero" placeholder="Opcional" /></div>
             </div>
             <div class="table-wrap">
               <table>
@@ -640,7 +679,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./config.js"></script>
-  <script src="./app.js"></script>
+  <script src="./config.js?v=2026.12.29-f3.1"></script>
+  <script src="./app.js?v=2026.12.29-f3.1"></script>
 </body>
 </html>

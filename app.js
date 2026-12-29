@@ -1,3 +1,5 @@
+const APP_VERSION = '2026.12.29-f3.1';
+let _detectedRemoteVersion = null;
 let sb = null;
 const state = {
   user: null,
@@ -6,11 +8,56 @@ const state = {
   categorias: [],
   recorrencias: [],
   faturas: [],
+  conciliacoes: [],
   lancamentosCache: [],
   localEstoque: 'TODOS',
   analiseTipo: 'DESPESA',
   notaItens: []
 };
+
+async function forcarAtualizacaoVersao(targetVer) {
+  const v = targetVer || _detectedRemoteVersion || String(Date.now());
+  try {
+    if ('caches' in window) {
+      const names = await caches.keys();
+      await Promise.all(names.map((n) => caches.delete(n)));
+    }
+  } catch (_) {}
+  const url = new URL(window.location.href);
+  url.searchParams.set('v', v);
+  window.location.replace(url.toString());
+}
+
+async function checkAppVersion() {
+  try {
+    const resp = await fetch(`./version.json?ts=${Date.now()}`, { cache: 'no-store' });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const remoteVer = data && data.version ? String(data.version) : null;
+    if (remoteVer && remoteVer !== APP_VERSION) {
+      _detectedRemoteVersion = remoteVer;
+      const b = document.getElementById('updateBanner');
+      const m = document.getElementById('updateBannerMsg');
+      if (m) m.textContent = `Nova versão disponível (${remoteVer} — atual ${APP_VERSION}). Atualizando...`;
+      if (b) b.classList.add('show');
+      const guardKey = `cg_reloaded_${remoteVer}`;
+      if (!sessionStorage.getItem(guardKey)) {
+        sessionStorage.setItem(guardKey, '1');
+        setTimeout(() => forcarAtualizacaoVersao(remoteVer), 600);
+      }
+    }
+  } catch (_) {}
+}
+
+function initVersionWatcher() {
+  const badge = document.getElementById('appVersionBadge');
+  if (badge) badge.textContent = `v${APP_VERSION}`;
+  checkAppVersion();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkAppVersion();
+  });
+  setInterval(checkAppVersion, 5 * 60 * 1000);
+}
 
 const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtDate = (iso) => {
@@ -758,17 +805,103 @@ async function confirmarExclusaoLanc() {
   if (document.getElementById('tab-financeiro').classList.contains('active')) await loadFinanceiro();
 }
 
-// === CADASTROS (CONTAS, FATURAS, CATEGORIAS, RECORRENTES) ===
+// === CADASTROS (CONTAS, FATURAS, CONCILIACAO, CATEGORIAS, RECORRENTES) ===
 function selectCadMode(mode, btn) {
   document.querySelectorAll('#cadPills .pill').forEach((p) => p.classList.remove('active'));
   if (btn) btn.classList.add('active');
   else document.querySelector(`#cadPills .pill[data-cad="${mode}"]`)?.classList.add('active');
-  ['contas', 'faturas', 'categorias', 'recorrentes'].forEach((m) => {
+  ['contas', 'faturas', 'conciliacao', 'categorias', 'recorrentes'].forEach((m) => {
     const el = document.getElementById(`cad-${m}`);
     if (el) el.style.display = m === mode ? 'block' : 'none';
   });
   if (mode === 'faturas') loadFaturas();
+  else if (mode === 'conciliacao') loadConciliacoes();
   else loadCadastros();
+}
+
+async function loadConciliacoes() {
+  const sel = document.getElementById('concConta');
+  if (sel) {
+    const contas = state.contas.filter((c) => c.tipo === 'CONTA' && c.ativo);
+    const cur = sel.value;
+    sel.innerHTML = contas.map((c) => `<option value="${c.id}">${escHtml(c.nome)} (${brl(c.saldo_atual)})</option>`).join('');
+    if (cur && contas.some((c) => String(c.id) === cur)) sel.value = cur;
+  }
+  const dtEl = document.getElementById('concData');
+  if (dtEl && !dtEl.value) dtEl.value = state.hoje;
+  atualizarPreviewConciliacao();
+
+  const rows = await sbExec(sb.rpc('get_conciliacoes_conta', { p_conta_id: null }), 'Carregar conciliações') || [];
+  state.conciliacoes = rows;
+  const box = document.getElementById('concHistoricoList');
+  if (!box) return;
+  if (!rows.length) {
+    box.innerHTML = '<p style="color:var(--muted); font-size:0.84rem;">Nenhuma conciliação registrada ainda.</p>';
+    return;
+  }
+  const stBadge = (s) => s === 'CONCILIADA' ? 'badge-green' : (s === 'AJUSTADA' ? 'badge-blue' : 'badge-amber');
+  box.innerHTML = rows.map((r) => `
+    <div class="hist-item">
+      <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <strong>${escHtml(r.conta_nome)} &bull; ${fmtDate(r.data_referencia)}</strong>
+        <span class="badge ${stBadge(r.status)}">${escHtml(r.status)}</span>
+      </div>
+      <div style="font-size:0.78rem; margin-top:4px;">
+        Real banco: <strong>${brl(r.saldo_real_banco)}</strong> | Sistema: <strong>${brl(r.saldo_sistema)}</strong> |
+        Diferença: <strong class="${Number(r.diferenca) === 0 ? 'text-green' : 'text-amber'}">${Number(r.diferenca) >= 0 ? '+' : ''}${brl(r.diferenca)}</strong>
+      </div>
+      ${r.motivo ? `<div style="font-size:0.74rem; color:var(--muted); margin-top:2px;">Motivo: ${escHtml(r.motivo)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+function atualizarPreviewConciliacao() {
+  const box = document.getElementById('concPreviewBox');
+  if (!box) return;
+  const cid = Number(document.getElementById('concConta')?.value || 0);
+  const conta = state.contas.find((c) => c.id === cid);
+  const rawReal = document.getElementById('concSaldoReal')?.value;
+  if (!conta) {
+    box.innerHTML = '<span style="color:var(--muted);">Selecione uma conta.</span>';
+    return;
+  }
+  const saldoSis = Number(conta.saldo_atual || 0);
+  if (rawReal === '' || rawReal === null || rawReal === undefined) {
+    box.innerHTML = `<div>Saldo atual no sistema (${escHtml(conta.nome)}): <strong>${brl(saldoSis)}</strong>. Informe o saldo real do banco para calcular a diferença.</div>`;
+    return;
+  }
+  const saldoReal = Number(rawReal);
+  const diff = +(saldoReal - saldoSis).toFixed(2);
+  box.innerHTML = `
+    <div>Saldo no sistema (hoje): <strong>${brl(saldoSis)}</strong> | Saldo real informado: <strong>${brl(saldoReal)}</strong></div>
+    <div style="margin-top:4px;">Diferença calculada: <strong class="${Math.abs(diff) < 0.01 ? 'text-green' : 'text-amber'}">${diff >= 0 ? '+' : ''}${brl(diff)}</strong>
+      ${Math.abs(diff) < 0.01 ? ' (Conta fechada!)' : ' (Sem alterar lançamentos antigos)'}
+    </div>
+  `;
+}
+
+async function registrarConciliacao(aplicarAjuste) {
+  const conta_id = Number(document.getElementById('concConta').value);
+  const data_referencia = document.getElementById('concData').value || state.hoje;
+  const rawReal = document.getElementById('concSaldoReal').value;
+  const motivo = norm(document.getElementById('concMotivo').value);
+  if (rawReal === '') return toast('Informe o saldo real do banco.', true);
+  if (aplicarAjuste && motivo.length < 3) {
+    return toast('Informe o motivo obrigatório (mínimo 3 caracteres) para lançar AJUSTE.', true);
+  }
+  const res = await sbExec(sb.rpc('registrar_conciliacao_conta', {
+    p_conta_id: conta_id,
+    p_data_referencia: data_referencia,
+    p_saldo_real_banco: Number(rawReal),
+    p_aplicar_ajuste: Boolean(aplicarAjuste),
+    p_motivo: motivo
+  }), 'Conciliar conta');
+  toast(res.status === 'AJUSTADA'
+    ? `Ajuste lançado! Saldo fechado em ${brl(res.saldo_pos_conciliacao)}.`
+    : (res.status === 'CONCILIADA' ? 'Conta conciliada sem diferença!' : `Divergência de ${brl(res.diferenca)} registrada (sem ajuste).`));
+  document.getElementById('concMotivo').value = '';
+  await loadDashboard();
+  await loadConciliacoes();
 }
 
 function abrirAbaFaturas() {
@@ -1281,12 +1414,15 @@ async function finalizarListaCompras() {
   const marcados = await sbExec(sb.from('lista_compras').select('*').eq('comprado', true), 'Ler carrinho');
   if (!marcados || !marcados.length) return toast('Marque os itens no carrinho primeiro.', true);
   const total = +marcados.reduce((a, m) => a + Number(m.quantidade) * Number(m.preco_estimado || 0), 0).toFixed(2);
-  await salvarCompraComItens({
-    descricao: `COMPRA MERCADO - ${norm(document.getElementById('listaEstabelecimento').value)}`,
+  const estab = norm(document.getElementById('listaEstabelecimento').value || 'SUPERMERCADO');
+  const res = await salvarCompraComItens({
+    descricao: `COMPRA MERCADO - ${estab}`,
+    estabelecimento: estab,
     data: state.hoje,
     forma_pagamento: document.getElementById('listaForma').value,
     conta_id: Number(document.getElementById('listaContaFinalizar').value),
     total,
+    valor_desconto: 0,
     origem: 'LISTA_COMPRAS',
     itens: marcados.map((m) => ({
       nome_item: m.nome_item, quantidade: Number(m.quantidade), unidade: m.unidade,
@@ -1295,7 +1431,7 @@ async function finalizarListaCompras() {
     }))
   });
   await sbExec(sb.from('lista_compras').delete().eq('comprado', true), 'Limpar carrinho');
-  toast('Compra lançada e estoque abastecido!');
+  toast(res && res.duplicado ? 'Compra já registrada anteriormente (0 duplicados).' : 'Compra lançada e estoque abastecido!');
   loadListaCompras();
   loadDashboard();
 }
@@ -1395,9 +1531,24 @@ async function conciliarFaturaCloud(aplicar = false) {
 }
 
 function parseCupomClient(texto) {
-  const lines = String(texto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const raw = String(texto || '');
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const itens = [];
+  let valorDesconto = 0;
+  let valorTotalNota = 0;
+  const dateM = raw.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  const data = dateM ? `${dateM[3]}-${dateM[2]}-${dateM[1]}` : state.hoje;
+
   for (const line of lines) {
+    const up = norm(line);
+    if (/(VALOR\s*A\s*PAGAR|VALOR\s*TOTAL|TOTAL\s*R\$|TOTAL\s*A\s*PAGAR)/.test(up)) {
+      const nums = line.match(/\d+[.,]\d{2}/g);
+      if (nums && nums.length) valorTotalNota = Number(nums[nums.length - 1].replace(',', '.')) || 0;
+    }
+    if (/DESCONTO/.test(up)) {
+      const nums = line.match(/\d+[.,]\d{2}/g);
+      if (nums && nums.length) valorDesconto = Number(nums[nums.length - 1].replace(',', '.')) || 0;
+    }
     const m = line.match(/^(?:\d+\s+)?([A-Za-zÀ-ÿ0-9\s./%-]{3,}?)\s+(\d+(?:[.,]\d{1,3})?)\s*(UN|KG|G|L|ML|PCT|CX|DZ)?\s*[xX*]\s*(\d+[.,]\d{2})(?:\s+(\d+[.,]\d{2}))?$/);
     if (m) {
       const qtd = Number(m[2].replace(',', '.')) || 1;
@@ -1408,13 +1559,34 @@ function parseCupomClient(texto) {
       continue;
     }
     const m2 = line.match(/^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s./%-]{2,}?)\s+R?\$?\s*(\d+[.,]\d{2})$/);
-    if (m2 && !/TOTAL|TROCO|DESCONTO|SUBTOTAL/i.test(m2[1])) {
+    if (m2 && !/TOTAL|TROCO|DESCONTO|SUBTOTAL|VALOR A PAGAR/i.test(m2[1])) {
       const val = Number(m2[2].replace(',', '.'));
       const nome = norm(m2[1]);
       if (val > 0) itens.push({ nome_item: nome, quantidade: 1, unidade: 'UN', valor_unitario: val, valor_total: val, local_estoque: guessLocal(nome) });
     }
   }
-  return itens;
+  const compactDigits = raw.replace(/[\s.-]/g, '');
+  const nfce_chave = (compactDigits.match(/(\d{44})/) || [])[1] || '';
+  const cnpjM = raw.match(/CNPJ[:\s]*(\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2})/i);
+  const nfce_cnpj = cnpjM ? cnpjM[1].replace(/\D/g, '') : '';
+  const numM = raw.match(/(?:EXTRATO|NFC-?E|COO|NUMERO|NO\.?|N[°º])[:\s#]*(\d{3,12})/i);
+  const nfce_numero = numM ? numM[1] : '';
+  const soma = +itens.reduce((a, i) => a + i.valor_total, 0).toFixed(2);
+  return {
+    data,
+    itens,
+    valor_desconto: +valorDesconto.toFixed(2),
+    valor_total: valorTotalNota || +Math.max(0, soma - valorDesconto).toFixed(2),
+    nfce_chave,
+    nfce_cnpj,
+    nfce_numero
+  };
+}
+
+function recalcNotaCloudTotal() {
+  const soma = state.notaItens.reduce((a, i) => a + (Number(i.valor_total) || 0), 0);
+  const desc = Math.max(0, Number(document.getElementById('notaDesconto')?.value || 0));
+  if (soma > 0) document.getElementById('notaTotal').value = Math.max(0, soma - desc).toFixed(2);
 }
 
 async function lerFotoNoNavegador() {
@@ -1428,13 +1600,17 @@ async function lerFotoNoNavegador() {
 
 function extrairTextoNota() {
   const txt = document.getElementById('notaTextoLivre').value;
-  state.notaItens = parseCupomClient(txt);
+  const parsed = parseCupomClient(txt);
+  state.notaItens = parsed.itens;
   document.getElementById('notaPreviewArea').style.display = 'block';
   document.getElementById('notaDesc').value = 'COMPRA DO MES - SUPERMERCADO';
-  document.getElementById('notaData').value = state.hoje;
+  document.getElementById('notaData').value = parsed.data || state.hoje;
+  document.getElementById('notaDesconto').value = Number(parsed.valor_desconto || 0).toFixed(2);
+  document.getElementById('notaTotal').value = Number(parsed.valor_total || 0).toFixed(2);
+  document.getElementById('notaNfceChave').value = parsed.nfce_chave || '';
+  document.getElementById('notaNfceCnpj').value = parsed.nfce_cnpj || '';
+  document.getElementById('notaNfceNumero').value = parsed.nfce_numero || '';
   syncContaCartaoSelect('notaForma', 'notaConta', 'notaContaLabel');
-  const tot = state.notaItens.reduce((a, i) => a + i.valor_total, 0);
-  document.getElementById('notaTotal').value = tot.toFixed(2);
   drawNotaRows();
   toast(`${state.notaItens.length} itens encontrados.`);
 }
@@ -1446,14 +1622,14 @@ function drawNotaRows() {
       <td style="width:65px;"><input class="input" type="number" step="0.1" value="${it.quantidade}" onchange="state.notaItens[${idx}].quantidade=Number(this.value)" /></td>
       <td style="width:60px;"><input class="input" value="${escHtml(it.unidade)}" onchange="state.notaItens[${idx}].unidade=norm(this.value)" /></td>
       <td style="width:82px;"><input class="input" type="number" step="0.01" value="${it.valor_unitario}" onchange="state.notaItens[${idx}].valor_unitario=Number(this.value)" /></td>
-      <td style="width:82px;"><input class="input" type="number" step="0.01" value="${it.valor_total}" onchange="state.notaItens[${idx}].valor_total=Number(this.value)" /></td>
+      <td style="width:82px;"><input class="input" type="number" step="0.01" value="${it.valor_total}" onchange="state.notaItens[${idx}].valor_total=Number(this.value);recalcNotaCloudTotal()" /></td>
       <td><select onchange="state.notaItens[${idx}].local_estoque=this.value">
         <option value="DESPENSA" ${it.local_estoque==='DESPENSA'?'selected':''}>Despensa</option>
         <option value="GELADEIRA" ${it.local_estoque==='GELADEIRA'?'selected':''}>Geladeira</option>
         <option value="FREEZER" ${it.local_estoque==='FREEZER'?'selected':''}>Freezer</option>
         <option value="HIGIENE_LIMPEZA" ${it.local_estoque==='HIGIENE_LIMPEZA'?'selected':''}>Higiene</option>
       </select></td>
-      <td><button class="btn btn-sm btn-red" onclick="state.notaItens.splice(${idx},1);drawNotaRows()">X</button></td>
+      <td><button class="btn btn-sm btn-red" onclick="state.notaItens.splice(${idx},1);drawNotaRows();recalcNotaCloudTotal()">X</button></td>
     </tr>
   `).join('');
 }
@@ -1463,73 +1639,54 @@ function addNotaRow() {
   drawNotaRows();
 }
 
-async function salvarCompraComItens({ descricao, data, forma_pagamento, conta_id, total, origem = 'NOTA_FISCAL', itens }) {
+async function salvarCompraComItens({
+  descricao, estabelecimento = 'SUPERMERCADO', data, forma_pagamento, conta_id,
+  total = 0, valor_desconto = 0, nfce_chave = null, nfce_cnpj = null, nfce_numero = null,
+  chave_idempotencia = null, origem = 'NOTA_FISCAL', itens = []
+}) {
   const catM = state.categorias.find((c) => c.nome === 'SUPERMERCADO');
-  const res = await sbExec(
-    sb.rpc('criar_lancamento_parcelado', {
-      p_tipo: 'DESPESA',
+  return sbExec(
+    sb.rpc('salvar_compra_com_itens', {
       p_descricao: norm(descricao),
-      p_valor_total: total,
+      p_data_compra: data,
       p_forma_pagamento: forma_pagamento,
       p_conta_id: conta_id,
+      p_valor_total: Number(total || 0),
+      p_valor_desconto: Number(valor_desconto || 0),
       p_categoria_id: catM ? catM.id : null,
-      p_data_compra: data,
-      p_qtd_parcelas: 1,
+      p_estabelecimento: norm(estabelecimento),
+      p_nfce_chave: nfce_chave || null,
+      p_nfce_cnpj: nfce_cnpj || null,
+      p_nfce_numero: nfce_numero || null,
+      p_chave_idempotencia: chave_idempotencia || null,
       p_origem_importacao: origem,
-      p_rel_estoque: itens.length > 0
+      p_itens: itens
     }),
-    'Lançar compra'
+    'Salvar compra transacional'
   );
-  const lancId = res.ids[0];
-
-  for (const it of itens) {
-    if (!it.nome_item) continue;
-    const nomeN = norm(it.nome_item);
-    const ex = await sbExec(sb.from('estoque_produtos').select('*').eq('nome', nomeN).limit(1), 'Buscar produto');
-    let prodId;
-    if (ex && ex.length) {
-      prodId = ex[0].id;
-      await sbExec(sb.from('estoque_produtos').update({
-        quantidade_atual: Number(ex[0].quantidade_atual) + Number(it.quantidade),
-        ultimo_preco: Number(it.valor_unitario || 0),
-        ultima_compra: data,
-        local_estoque: it.local_estoque
-      }).eq('id', prodId), 'Atualizar produto estoque');
-    } else {
-      const novo = await sbExec(sb.from('estoque_produtos').insert({
-        nome: nomeN, local_estoque: it.local_estoque, unidade: it.unidade || 'UN',
-        quantidade_atual: Number(it.quantidade), quantidade_minima: 1,
-        ultimo_preco: Number(it.valor_unitario || 0), ultima_compra: data
-      }).select().single(), 'Criar produto estoque');
-      prodId = novo.id;
-    }
-    await sbExec(sb.from('lancamento_itens').insert({
-      lancamento_id: lancId, produto_id: prodId, nome_item: nomeN,
-      quantidade: Number(it.quantidade), unidade: it.unidade || 'UN',
-      valor_unitario: Number(it.valor_unitario || 0), valor_total: Number(it.valor_total || 0),
-      local_estoque: it.local_estoque
-    }), 'Salvar item da compra');
-    await sbExec(sb.from('estoque_movimentacoes').insert({
-      produto_id: prodId, lancamento_id: lancId, tipo: 'ENTRADA',
-      quantidade: Number(it.quantidade), unidade: it.unidade || 'UN',
-      valor_unitario: Number(it.valor_unitario || 0), valor_total: Number(it.valor_total || 0),
-      data, obs: 'ENTRADA VIA COMPRA'
-    }), 'Movimentar estoque');
-  }
 }
 
 async function confirmarNotaCloud() {
-  await salvarCompraComItens({
+  const res = await salvarCompraComItens({
     descricao: document.getElementById('notaDesc').value,
+    estabelecimento: 'SUPERMERCADO',
     data: document.getElementById('notaData').value,
     forma_pagamento: document.getElementById('notaForma').value,
     conta_id: Number(document.getElementById('notaConta').value),
-    total: Number(document.getElementById('notaTotal').value),
+    total: Number(document.getElementById('notaTotal').value || 0),
+    valor_desconto: Number(document.getElementById('notaDesconto')?.value || 0),
+    nfce_chave: document.getElementById('notaNfceChave')?.value || null,
+    nfce_cnpj: document.getElementById('notaNfceCnpj')?.value || null,
+    nfce_numero: document.getElementById('notaNfceNumero')?.value || null,
     origem: 'NOTA_FISCAL',
     itens: state.notaItens
   });
   document.getElementById('notaPreviewArea').style.display = 'none';
-  toast('Compra lançada na nuvem e estoque atualizado!');
+  if (res && res.duplicado) {
+    toast(`Nota já importada anteriormente (${res.codigo}) — 0 lançamentos novos!`);
+  } else {
+    toast(`Compra salva (${res.forma_pagamento} • ${res.status}): ${brl(res.valor_total)} e ${res.qtd_itens} itens!`);
+  }
   await loadDashboard();
 }
 
@@ -1540,6 +1697,7 @@ document.getElementById('globalMonth').addEventListener('change', () => {
 });
 
 // Boot inicial
+initVersionWatcher();
 (async () => {
   if (initSupabaseClient()) {
     const { data: { session } } = await sb.auth.getSession();
