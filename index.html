@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Casa & Grana" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Casa &amp; Grana - iPhone &amp; Nuvem</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    .auth-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .auth-box {
+      width: 100%;
+      max-width: 400px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+    }
+    .auth-box h2 { font-size: 1.25rem; margin-bottom: 6px; }
+    .auth-box p { font-size: 0.84rem; color: var(--muted); margin-bottom: 16px; }
+    .topbar { padding-top: calc(12px + env(safe-area-inset-top)); }
+  </style>
+</head>
+<body>
+  <!-- TELA DE LOGIN / CONFIGURACAO SUPABASE -->
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-box">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
+        <img src="./icon.svg" alt="Casa & Grana" style="width:40px; height:40px; border-radius:10px;" />
+        <div>
+          <h2 style="margin:0;">Casa &amp; Grana</h2>
+          <span style="font-size:0.76rem; color:var(--green);">Nuvem Segura (Supabase Auth + RLS)</span>
+        </div>
+      </div>
+
+      <div id="cfgBox" style="display:none; margin-bottom:14px; padding:12px; border-radius:12px; background:var(--bg-elev); border:1px solid var(--border);">
+        <div style="font-size:0.78rem; color:var(--amber); font-weight:700; margin-bottom:8px;">Conectar Projeto Supabase (1ª vez)</div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>Supabase Project URL</label>
+          <input class="input" id="cfgUrl" placeholder="https://xxxx.supabase.co" />
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>Supabase Anon Public Key</label>
+          <input class="input" id="cfgKey" placeholder="eyJhbGci..." />
+        </div>
+        <button class="btn btn-sm btn-green" style="width:100%;" onclick="salvarConfigSupabase()">Salvar Conexão neste Dispositivo</button>
+      </div>
+
+      <div id="loginForm">
+        <p>Acesse suas finanças e o estoque da sua casa de qualquer lugar pelo iPhone.</p>
+        <div class="field" style="margin-bottom:10px;">
+          <label>E-mail</label>
+          <input class="input" type="email" id="authEmail" placeholder="tfc0390@gmail.com" autocomplete="email" />
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label>Senha</label>
+          <input class="input" type="password" id="authPass" placeholder="Sua senha segura" autocomplete="current-password" />
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-green" style="flex:1;" onclick="fazerLogin()">Entrar</button>
+          <button class="btn btn-ghost" style="flex:1;" onclick="criarConta()">Criar Conta</button>
+        </div>
+        <div style="margin-top:12px; text-align:center;">
+          <button class="btn btn-sm btn-ghost" onclick="toggleCfgBox()">Configurar URL/Key Supabase</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP PRINCIPAL (visivel apos login) -->
+  <div id="appShell" style="display:none;">
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="Casa & Grana" />
+        <div>
+          <h1>Casa &amp; Grana</h1>
+          <span id="userEmailLabel">Conectado na nuvem</span>
+        </div>
+      </div>
+      <div class="month-picker">
+        <input type="month" id="globalMonth" />
+        <button class="btn btn-sm btn-green" onclick="openNovoLancamentoModal()">+ Lançar</button>
+        <button class="btn btn-sm btn-ghost" onclick="fazerLogout()" title="Sair">Sair</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- ABA 1: RESUMO -->
+      <section id="tab-resumo" class="tab-section active">
+        <div class="grid-4" id="kpiCards"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>Histórico e Projeção (6 meses)</span>
+              <span class="badge badge-blue">Nuvem RLS</span>
+            </div>
+            <div class="timeline-chart" id="timelineChart"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">
+              <span>Faltando ou Vencendo em Casa</span>
+              <button class="btn btn-sm btn-ghost" onclick="switchTab('lista')">Ver Lista</button>
+            </div>
+            <div id="alertasCasa"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>Contas e Cartão</span></div>
+            <div id="contasList"></div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>Maiores Gastos do Mês</span></div>
+            <div id="topCategorias"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 2: FINANCEIRO -->
+      <section id="tab-financeiro" class="tab-section">
+        <div class="card" style="margin-bottom:14px;">
+          <div class="form-grid" style="margin-bottom:0;">
+            <div class="field">
+              <label>Escopo</label>
+              <select id="finEscopo" onchange="loadFinanceiro()">
+                <option value="MES">Mês selecionado</option>
+                <option value="ANO">Ano inteiro</option>
+                <option value="TODOS">Tudo</option>
+              </select>
+            </div>
+            <div class="field"><label>Conta</label><select id="finContaFilter" onchange="loadFinanceiro()"></select></div>
+            <div class="field">
+              <label>Tipo</label>
+              <select id="finTipoFilter" onchange="loadFinanceiro()">
+                <option value="">Todos</option>
+                <option value="DESPESA">Despesas</option>
+                <option value="RECEITA">Receitas</option>
+              </select>
+            </div>
+            <div class="field"><label>Buscar</label><input class="input" id="finSearch" placeholder="Mercado, salário..." oninput="loadFinanceiro()" /></div>
+          </div>
+        </div>
+        <div id="lancamentosList"></div>
+      </section>
+
+      <!-- ABA 3: CASA / ESTOQUE -->
+      <section id="tab-estoque" class="tab-section">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+          <div class="pills" style="margin-bottom:0;" id="localPills">
+            <button class="pill active" onclick="selectLocal('TODOS', this)">Todos</button>
+            <button class="pill" onclick="selectLocal('GELADEIRA', this)">Geladeira</button>
+            <button class="pill" onclick="selectLocal('FREEZER', this)">Freezer</button>
+            <button class="pill" onclick="selectLocal('DESPENSA', this)">Despensa</button>
+            <button class="pill" onclick="selectLocal('HIGIENE_LIMPEZA', this)">Higiene / Limpeza</button>
+          </div>
+          <button class="btn btn-green btn-sm" onclick="openEstoqueModal()">+ Novo Item</button>
+        </div>
+        <div style="margin-bottom:12px;">
+          <input class="input" id="estoqueSearch" placeholder="Buscar na geladeira, freezer, despensa..." oninput="loadEstoque()" />
+        </div>
+        <div class="stock-grid" id="estoqueGrid"></div>
+      </section>
+
+      <!-- ABA 4: LISTA DE MERCADO -->
+      <section id="tab-lista" class="tab-section">
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-title">Adicionar item na lista</div>
+          <div class="form-grid" style="margin-bottom:8px;">
+            <div class="field"><label>Item</label><input class="input" id="listaNome" placeholder="Ex: BANANA PRATA" /></div>
+            <div class="field">
+              <label>Local</label>
+              <select id="listaLocal">
+                <option value="DESPENSA">Despensa</option>
+                <option value="GELADEIRA">Geladeira</option>
+                <option value="FREEZER">Freezer</option>
+                <option value="HIGIENE_LIMPEZA">Higiene / Limpeza</option>
+              </select>
+            </div>
+            <div class="field"><label>Qtd</label><input class="input" id="listaQtd" type="number" step="0.1" value="1" /></div>
+            <div class="field"><label>Preço Est. (R$)</label><input class="input" id="listaPreco" type="number" step="0.01" value="0" /></div>
+          </div>
+          <button class="btn btn-sm" onclick="addListaItem()">+ Adicionar à Lista</button>
+        </div>
+        <div class="card">
+          <div class="card-title">
+            <span>Lista de Mercado</span>
+            <span id="listaResumo" class="badge badge-amber">0 itens</span>
+          </div>
+          <div id="listaItems"></div>
+          <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+            <div class="field" style="flex:1; min-width:160px;"><label>Conta</label><select id="listaContaFinalizar"></select></div>
+            <div class="field" style="flex:1; min-width:160px;"><label>Mercado</label><input class="input" id="listaEstabelecimento" value="SUPERMERCADO" /></div>
+            <button class="btn btn-green" onclick="finalizarListaCompras()">Finalizar Compra Marcada</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 5: IMPORTAR NO IPHONE (FOTO OCR + CSV) -->
+      <section id="tab-importar" class="tab-section">
+        <div class="card">
+          <div class="card-title">Ler Foto da Nota Fiscal no iPhone (OCR Grátis no Celular)</div>
+          <div class="dropzone">
+            <p style="margin-bottom:10px; color:var(--muted); font-size:0.86rem;">
+              Tire foto do cupom fiscal direto pela câmera do iPhone. O OCR roda no próprio navegador sem pagar nenhuma API.
+            </p>
+            <input type="file" id="notaFileInput" accept="image/*" capture="environment" style="display:none;" onchange="lerFotoNoNavegador()" />
+            <button class="btn btn-green" onclick="document.getElementById('notaFileInput').click()">Tirar Foto do Cupom</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field" style="grid-column: span 2;">
+              <label>Ou cole o texto do cupom / itens (ex: ARROZ 5KG 1 UN x 24,90)</label>
+              <textarea class="input" id="notaTextoLivre" rows="3" placeholder="SUPERMERCADO&#10;ARROZ 5KG 1 UN x 24,90&#10;BANANA PRATA 1,5 KG x 6,00"></textarea>
+            </div>
+            <div class="field" style="display:flex; align-items:flex-end;">
+              <button class="btn btn-ghost" style="width:100%;" onclick="extrairTextoNota()">Extrair Itens</button>
+            </div>
+          </div>
+
+          <div id="notaPreviewArea" style="display:none; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+            <div class="card-title">
+              <span>Conferir Compra e Estoque</span>
+              <button class="btn btn-sm btn-ghost" onclick="addNotaRow()">+ Item</button>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>Descrição</label><input class="input" id="notaDesc" /></div>
+              <div class="field"><label>Data</label><input class="input" type="date" id="notaData" /></div>
+              <div class="field"><label>Conta</label><select id="notaConta"></select></div>
+              <div class="field"><label>Total (R$)</label><input class="input" type="number" step="0.01" id="notaTotal" /></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Item</th><th>Qtd</th><th>Un</th><th>Unit</th><th>Total</th><th>Local</th><th></th></tr></thead>
+                <tbody id="notaItemsBody"></tbody>
+              </table>
+            </div>
+            <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+              <button class="btn btn-green" onclick="confirmarNotaCloud()">Salvar Despesa + Abastecer Estoque</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="resumo" onclick="switchTab('resumo')"><span class="ico">&#128202;</span><span>Resumo</span></button>
+      <button class="nav-btn" data-tab="financeiro" onclick="switchTab('financeiro')"><span class="ico">&#128179;</span><span>Financeiro</span></button>
+      <button class="nav-btn" data-tab="estoque" onclick="switchTab('estoque')"><span class="ico">&#129472;</span><span>Casa</span></button>
+      <button class="nav-btn" data-tab="lista" onclick="switchTab('lista')"><span class="ico">&#128722;</span><span>Mercado</span></button>
+      <button class="nav-btn" data-tab="importar" onclick="switchTab('importar')"><span class="ico">&#128247;</span><span>Nota</span></button>
+    </nav>
+  </div>
+
+  <!-- MODAL LANCAMENTO -->
+  <div class="modal-backdrop" id="modalLancamento">
+    <div class="modal">
+      <div class="modal-head"><h3>Novo Lançamento</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalLancamento')">Fechar</button></div>
+      <div class="form-grid">
+        <div class="field"><label>Tipo</label><select id="mlTipo" onchange="renderModalCategorias()"><option value="DESPESA">Despesa</option><option value="RECEITA">Receita</option></select></div>
+        <div class="field"><label>Categoria</label><select id="mlCategoria"></select></div>
+        <div class="field"><label>Conta</label><select id="mlConta"></select></div>
+        <div class="field"><label>Data</label><input class="input" type="date" id="mlData" /></div>
+        <div class="field"><label>Vencimento</label><input class="input" type="date" id="mlVenc" /></div>
+        <div class="field"><label>Valor Total (R$)</label><input class="input" type="number" step="0.01" id="mlValor" /></div>
+        <div class="field"><label>Parcelas</label><input class="input" type="number" min="1" max="72" value="1" id="mlParcelas" /></div>
+        <div class="field"><label>Status</label><select id="mlStatus"><option value="PAGO">Pago</option><option value="PENDENTE">Pendente</option></select></div>
+      </div>
+      <div class="field" style="margin-bottom:10px;"><label>Descrição</label><input class="input" id="mlDesc" /></div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarNovoLancamento()">Salvar</button>
+    </div>
+  </div>
+
+  <!-- MODAL ESTOQUE -->
+  <div class="modal-backdrop" id="modalEstoque">
+    <div class="modal">
+      <div class="modal-head"><h3>Item da Casa</h3><button class="btn btn-sm btn-ghost" onclick="closeModal('modalEstoque')">Fechar</button></div>
+      <input type="hidden" id="meId" />
+      <div class="form-grid">
+        <div class="field" style="grid-column:span 2;"><label>Produto</label><input class="input" id="meNome" /></div>
+        <div class="field"><label>Local</label><select id="meLocal"><option value="GELADEIRA">Geladeira</option><option value="FREEZER">Freezer</option><option value="DESPENSA">Despensa</option><option value="HIGIENE_LIMPEZA">Higiene / Limpeza</option></select></div>
+        <div class="field"><label>Unidade</label><select id="meUn"><option value="UN">UN</option><option value="KG">KG</option><option value="L">L</option><option value="PCT">PCT</option><option value="DZ">DZ</option></select></div>
+        <div class="field"><label>Qtd Atual</label><input class="input" type="number" step="0.1" id="meQtd" value="1" /></div>
+        <div class="field"><label>Mínimo</label><input class="input" type="number" step="0.1" id="meMin" value="1" /></div>
+        <div class="field"><label>Últ. Preço (R$)</label><input class="input" type="number" step="0.01" id="mePreco" value="0" /></div>
+        <div class="field"><label>Validade</label><input class="input" type="date" id="meValidade" /></div>
+      </div>
+      <button class="btn btn-green" style="width:100%;" onclick="salvarEstoqueModal()">Salvar Item</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

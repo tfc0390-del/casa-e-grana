@@ -1,0 +1,17 @@
+{
+  "name": "Casa & Grana - App Pessoal",
+  "short_name": "Casa & Grana",
+  "description": "Controle financeiro pessoal, estoque da casa e leitor de notas fiscais 100% local",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
