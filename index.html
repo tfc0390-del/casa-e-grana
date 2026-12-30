@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2026.12.29-f3.1" />
+  <link rel="stylesheet" href="./styles.css?v=2026.12.30-b1" />
   <style>
     .auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
     .auth-box { width: 100%; max-width: 400px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px; padding: 24px; }
@@ -54,16 +54,48 @@
           <label>E-mail</label>
           <input class="input" type="email" id="authEmail" placeholder="seu@email.com" autocomplete="email" />
         </div>
-        <div class="field" style="margin-bottom:14px;">
-          <label>Senha</label>
+        <div class="field" style="margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <label style="margin-bottom:0;">Senha</label>
+            <button type="button" id="btnForgotLink" onclick="abrirRecuperacaoSenha()" style="background:none; border:none; color:#93c5fd; font-size:0.76rem; font-weight:600; cursor:pointer; padding:0;">Esqueci minha senha</button>
+          </div>
           <input class="input" type="password" id="authPass" placeholder="Sua senha segura" autocomplete="current-password" />
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; margin-top:14px;">
           <button class="btn btn-green" style="flex:1;" onclick="fazerLogin()">Entrar</button>
           <button class="btn btn-ghost" style="flex:1;" onclick="criarConta()">Criar Conta</button>
         </div>
         <div style="margin-top:12px; text-align:center;">
           <button class="btn btn-sm btn-ghost" onclick="toggleCfgBox()">Configurar URL/Key Supabase</button>
+        </div>
+      </div>
+
+      <div id="recoverBox" style="display:none;">
+        <p>Informe seu e-mail para receber o link seguro de redefinição de senha.</p>
+        <div class="field" style="margin-bottom:12px;">
+          <label>E-mail da conta</label>
+          <input class="input" type="email" id="recoverEmail" placeholder="seu@email.com" autocomplete="email" />
+        </div>
+        <div id="recoverMsgBox" style="display:none; margin-bottom:12px; padding:10px 12px; border-radius:10px; background:var(--blue-soft); border:1px solid rgba(59,130,246,0.35); color:#bfdbfe; font-size:0.8rem; line-height:1.4;"></div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-green" id="btnRecoverSend" style="flex:1;" onclick="solicitarRecuperacaoSenha()">Enviar Link</button>
+          <button class="btn btn-ghost" style="flex:1;" onclick="voltarParaLogin()">Voltar ao Login</button>
+        </div>
+      </div>
+
+      <div id="resetPassBox" style="display:none;">
+        <p>Crie uma nova senha segura para concluir a recuperação da sua conta.</p>
+        <div class="field" style="margin-bottom:10px;">
+          <label>Nova Senha (mínimo 6 caracteres)</label>
+          <input class="input" type="password" id="newPassInput" placeholder="Nova senha segura" autocomplete="new-password" />
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label>Confirmar Nova Senha</label>
+          <input class="input" type="password" id="newPassConfirm" placeholder="Repita a nova senha" autocomplete="new-password" />
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-green" id="btnSaveNewPass" style="flex:1;" onclick="confirmarNovaSenha()">Salvar Nova Senha</button>
+          <button class="btn btn-ghost" onclick="cancelarRedefinicaoSenha()">Cancelar</button>
         </div>
       </div>
     </div>
@@ -76,7 +108,7 @@
         <img src="./icon.svg" alt="Casa & Grana" />
         <div>
           <h1>Casa &amp; Grana</h1>
-          <span id="userEmailLabel">Conectado na nuvem</span> &bull; <small id="appVersionBadge" style="color:var(--muted);">v2026.12.29-f3.1</small>
+          <span><em id="userEmailLabel" style="font-style:normal;">Conectado na nuvem</em> &bull; <small id="appVersionBadge" style="color:var(--muted);">v2026.12.30-b1</small></span>
         </div>
       </div>
       <div class="month-picker">
@@ -470,8 +502,8 @@
             </div>
           </div>
           <div class="field" style="margin-bottom:10px;">
-            <label>Ou cole as linhas da fatura/extrato (ex: 20/12/2026;SUPERMERCADO BH;145,90)</label>
-            <textarea class="input" id="faturaTextoCloud" rows="4" placeholder="20/12/2026;SUPERMERCADO BH;145,90&#10;21/12/2026;UBER TRIP;28,50"></textarea>
+            <label>Ou cole as linhas da fatura/extrato (ex: 20/12/2026;SALARIO;3500,00 ou 21/12/2026;SUPERMERCADO;-145,90)</label>
+            <textarea class="input" id="faturaTextoCloud" rows="4" oninput="state.faturaFileName=''" placeholder="20/12/2026;SALARIO;3500,00&#10;21/12/2026;SUPERMERCADO;-145,90"></textarea>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn btn-amber" onclick="conciliarFaturaCloud(false)">1. Analisar e Conciliar</button>
@@ -679,7 +711,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./config.js?v=2026.12.29-f3.1"></script>
-  <script src="./app.js?v=2026.12.29-f3.1"></script>
+  <script src="./config.js?v=2026.12.30-b1"></script>
+  <script src="./app.js?v=2026.12.30-b1"></script>
 </body>
 </html>

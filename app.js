@@ -1,9 +1,32 @@
-const APP_VERSION = '2026.12.29-f3.1';
+const APP_VERSION = '2026.12.30-b1';
 let _detectedRemoteVersion = null;
 let sb = null;
+let _authSub = null;
+let _passwordRecoveryActive =
+  /type=recovery/i.test(window.location.hash || '') ||
+  /type=recovery/i.test(window.location.search || '');
+
+const NEUTRAL_RECOVERY_MSG =
+  'Se este e-mail estiver cadastrado, enviaremos um link seguro para redefinir sua senha. Verifique sua caixa de entrada e a pasta de spam.';
+
+function todaySaoPaulo(refDate = new Date()) {
+  const dObj = refDate instanceof Date ? refDate : new Date(refDate);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dObj);
+  const y = parts.find((p) => p.type === 'year').value;
+  const m = parts.find((p) => p.type === 'month').value;
+  const d = parts.find((p) => p.type === 'day').value;
+  return `${y}-${m}-${d}`;
+}
+
 const state = {
   user: null,
-  hoje: new Date().toISOString().slice(0, 10),
+  hoje: todaySaoPaulo(),
+  faturaFileName: '',
   contas: [],
   categorias: [],
   recorrencias: [],
@@ -183,7 +206,24 @@ function initSupabaseClient() {
   }
   document.getElementById('cfgUrl').value = url;
   document.getElementById('cfgKey').value = key;
+  if (_authSub && typeof _authSub.unsubscribe === 'function') {
+    try { _authSub.unsubscribe(); } catch (_) {}
+  }
   sb = window.supabase.createClient(url, key);
+  const { data } = sb.auth.onAuthStateChange((event) => {
+    if (event === 'PASSWORD_RECOVERY') {
+      _passwordRecoveryActive = true;
+      mostrarTelaDefinirNovaSenha();
+    } else if (event === 'SIGNED_OUT') {
+      state.user = null;
+      if (!_passwordRecoveryActive) {
+        document.getElementById('appShell').style.display = 'none';
+        document.getElementById('authScreen').style.display = 'flex';
+        voltarParaLogin();
+      }
+    }
+  });
+  _authSub = data?.subscription || null;
   return sb;
 }
 
@@ -226,10 +266,130 @@ async function criarConta() {
 }
 
 async function fazerLogout() {
+  _passwordRecoveryActive = false;
   if (sb) await sb.auth.signOut();
   state.user = null;
   document.getElementById('appShell').style.display = 'none';
   document.getElementById('authScreen').style.display = 'flex';
+  voltarParaLogin();
+}
+
+function abrirRecuperacaoSenha() {
+  const loginEmail = (document.getElementById('authEmail')?.value || '').trim();
+  const recInput = document.getElementById('recoverEmail');
+  if (recInput && loginEmail) recInput.value = loginEmail;
+  const msgBox = document.getElementById('recoverMsgBox');
+  if (msgBox) {
+    msgBox.style.display = 'none';
+    msgBox.textContent = '';
+  }
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('resetPassBox').style.display = 'none';
+  document.getElementById('recoverBox').style.display = 'block';
+}
+
+function voltarParaLogin() {
+  document.getElementById('recoverBox').style.display = 'none';
+  document.getElementById('resetPassBox').style.display = 'none';
+  document.getElementById('loginForm').style.display = 'block';
+}
+
+function mostrarTelaDefinirNovaSenha() {
+  document.getElementById('appShell').style.display = 'none';
+  document.getElementById('authScreen').style.display = 'flex';
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('recoverBox').style.display = 'none';
+  document.getElementById('resetPassBox').style.display = 'block';
+  document.getElementById('newPassInput').value = '';
+  document.getElementById('newPassConfirm').value = '';
+}
+
+async function solicitarRecuperacaoSenha() {
+  if (!sb && !initSupabaseClient()) {
+    return toast('Configure a URL e Anon Key do Supabase primeiro.', true);
+  }
+  const email = (document.getElementById('recoverEmail')?.value || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return toast('Informe um endereço de e-mail válido.', true);
+  }
+  const btn = document.getElementById('btnRecoverSend');
+  const msgBox = document.getElementById('recoverMsgBox');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Enviando...';
+  }
+  try {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error && /failed to fetch|networkerror/i.test(error.message || '')) {
+      toast('Falha de conexão com o servidor. Verifique sua internet e tente novamente.', true);
+      return;
+    }
+    if (msgBox) {
+      msgBox.textContent = NEUTRAL_RECOVERY_MSG;
+      msgBox.style.display = 'block';
+    }
+    toast(NEUTRAL_RECOVERY_MSG);
+  } catch (err) {
+    if (/failed to fetch|networkerror/i.test(err?.message || '')) {
+      toast('Falha de conexão com o servidor. Verifique sua internet e tente novamente.', true);
+    } else {
+      if (msgBox) {
+        msgBox.textContent = NEUTRAL_RECOVERY_MSG;
+        msgBox.style.display = 'block';
+      }
+      toast(NEUTRAL_RECOVERY_MSG);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Enviar Link';
+    }
+  }
+}
+
+async function confirmarNovaSenha() {
+  if (!sb && !initSupabaseClient()) return toast('Supabase não inicializado.', true);
+  const p1 = document.getElementById('newPassInput').value;
+  const p2 = document.getElementById('newPassConfirm').value;
+  if (!p1 || p1.length < 6) return toast('A nova senha deve ter pelo menos 6 caracteres.', true);
+  if (p1 !== p2) return toast('A confirmação da senha não confere.', true);
+
+  const btn = document.getElementById('btnSaveNewPass');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+  }
+  try {
+    const { data, error } = await sb.auth.updateUser({ password: p1 });
+    if (error) return toast(error.message || 'Não foi possível atualizar a senha.', true);
+    _passwordRecoveryActive = false;
+    if (window.history && window.history.replaceState) {
+      const cleanUrl = window.location.pathname + window.location.search.replace(/[?&](?:token_hash|type|code)=[^&]*/g, '').replace(/^&/, '?').replace(/\?$/, '');
+      window.history.replaceState(null, '', cleanUrl || window.location.pathname);
+    }
+    toast('Senha redefinida com sucesso!');
+    voltarParaLogin();
+    if (data && data.user) {
+      await onAuthenticated(data.user);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Salvar Nova Senha';
+    }
+  }
+}
+
+async function cancelarRedefinicaoSenha() {
+  _passwordRecoveryActive = false;
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+  if (sb) {
+    try { await sb.auth.signOut(); } catch (_) {}
+  }
+  voltarParaLogin();
 }
 
 async function onAuthenticated(user) {
@@ -603,7 +763,7 @@ async function openEditarLancamentoModal(id) {
           const depois = h.depois_json || {};
           return `
             <div class="hist-item">
-              <div><strong>${escHtml(h.acao)}</strong> &bull; ${new Date(h.created_at).toLocaleString('pt-BR')}</div>
+              <div><strong>${escHtml(h.acao)}</strong> &bull; ${new Date(h.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</div>
               <div style="color:var(--muted); margin-top:3px;">
                 Antes: ${escHtml(antes.descricao || '-')} | ${brl(antes.valor_parcela)} | ${escHtml(antes.status || '-')}<br/>
                 Depois: ${escHtml(depois.descricao || '-')} | ${brl(depois.valor_parcela)} | ${escHtml(depois.status || '-')}
@@ -1446,7 +1606,74 @@ function selectImportMode(mode, btn) {
   if (mode === 'fatura') syncContaCartaoSelect('faturaForma', 'faturaConta', 'faturaContaLabel');
 }
 
-function parseLinhasFaturaCloud(texto) {
+function parseBrNumberCloud(raw) {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  let s = String(raw).trim();
+  if (!s) return 0;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) {
+    neg = true;
+    s = s.slice(1, -1);
+  }
+  if (/-$/.test(s)) {
+    neg = true;
+    s = s.slice(0, -1);
+  }
+  s = s.replace(/[R$\s]/gi, '');
+  if (s.startsWith('-')) {
+    neg = true;
+    s = s.slice(1);
+  } else if (s.startsWith('+')) {
+    s = s.slice(1);
+  }
+  if (!s) return 0;
+  if (s.includes(',') && s.includes('.')) {
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+  } else if (s.includes(',')) {
+    s = s.replace(',', '.');
+  }
+  const n = Number.parseFloat(s);
+  if (!Number.isFinite(n)) return 0;
+  return neg ? -Math.abs(n) : n;
+}
+
+function splitCsvColsCloud(line, sep) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === sep && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function parseExplicitTipoTokenCloud(raw) {
+  const t = norm(raw || '');
+  if (['RECEITA', 'CREDITO', 'ENTRADA', 'C', 'CR'].includes(t)) return 'RECEITA';
+  if (['DESPESA', 'DEBITO', 'SAIDA', 'D', 'DB'].includes(t)) return 'DESPESA';
+  return null;
+}
+
+function parseLinhasFaturaCloud(texto, filename = '') {
   const raw = String(texto || '');
   const itens = [];
   // OFX simples (<STMTTRN>)
@@ -1454,39 +1681,84 @@ function parseLinhasFaturaCloud(texto) {
     const blocks = raw.split(/<STMTTRN>/i).slice(1);
     for (const b of blocks) {
       const dtM = b.match(/<DTPOSTED>(\d{4})(\d{2})(\d{2})/i);
-      const valM = b.match(/<TRNAMT>([-+]?\d+(?:[.,]\d+)?)/i);
+      const valM = b.match(/<TRNAMT>([-+\d.,]+)/i);
       const memoM = b.match(/<MEMO>([^\r\n<]+)/i) || b.match(/<NAME>([^\r\n<]+)/i);
       if (dtM && valM && memoM) {
-        const num = Number(valM[1].replace(',', '.'));
+        const num = parseBrNumberCloud(valM[1]);
         if (Math.abs(num) > 0) {
           itens.push({
             data_compra: `${dtM[1]}-${dtM[2]}-${dtM[3]}`,
             descricao: norm(memoM[1]),
             valor: +Math.abs(num).toFixed(2),
-            tipo: num > 0 ? 'RECEITA' : 'DESPESA'
+            tipo: num < 0 ? 'DESPESA' : 'RECEITA'
           });
         }
       }
     }
     return itens;
   }
-  // CSV ou linhas soltas (DD/MM/AAAA;DESC;VALOR ou YYYY-MM-DD,DESC,VALOR)
-  for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-    if (/^data[;,]/i.test(line)) continue;
+
+  const isFaturaFile = Boolean(filename && /fatura|cartao/i.test(filename));
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : ',');
-    const cols = line.split(sep).map((c) => c.replace(/^"|"$/g, '').trim());
-    if (cols.length >= 3) {
-      let dt = null;
-      const mBr = cols[0].match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-      const mIso = cols[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (mBr) dt = `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
-      else if (mIso) dt = cols[0];
-      const valStr = cols[cols.length - 1].replace(/R\$\s*/i, '').replace(/\./g, '').replace(',', '.');
-      const val = Number(valStr);
-      const desc = norm(cols.slice(1, cols.length - 1).join(' '));
-      if (dt && desc && !isNaN(val) && Math.abs(val) > 0) {
-        itens.push({ data_compra: dt, descricao: desc, valor: +Math.abs(val).toFixed(2), tipo: val < 0 ? 'DESPESA' : 'DESPESA' });
+    const cols = splitCsvColsCloud(line, sep);
+    if (cols.length < 3) continue;
+    if (i === 0 && /^(?:data|date)\b/i.test(cols[0])) continue;
+
+    let dateIdx = -1;
+    let dt = null;
+    for (let j = 0; j < cols.length; j++) {
+      const mBr = cols[j].match(/^(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})$/);
+      const mIso = cols[j].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (mBr) {
+        const yr = mBr[3].length === 2 ? `20${mBr[3]}` : mBr[3];
+        dt = `${yr}-${mBr[2]}-${mBr[1]}`;
+        dateIdx = j;
+        break;
       }
+      if (mIso) {
+        dt = cols[j];
+        dateIdx = j;
+        break;
+      }
+    }
+    if (!dt) continue;
+
+    let valIdx = -1;
+    for (let j = cols.length - 1; j >= 0; j--) {
+      if (j === dateIdx) continue;
+      const c = cols[j];
+      if (/^\(?[-+]?(?:R\$\s*)?[-+]?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?-?\)?$/i.test(c) || /^[-+]?(?:R\$\s*)?[-+]?\d+(?:[.,]\d{1,2})?$/i.test(c)) {
+        valIdx = j;
+        break;
+      }
+    }
+    if (valIdx < 0) continue;
+
+    let explicitTipo = null;
+    let tipoIdx = -1;
+    for (let j = 0; j < cols.length; j++) {
+      if (j === dateIdx || j === valIdx) continue;
+      const maybeTipo = parseExplicitTipoTokenCloud(cols[j]);
+      if (maybeTipo && cols.length >= 4) {
+        explicitTipo = maybeTipo;
+        tipoIdx = j;
+        break;
+      }
+    }
+
+    const val = parseBrNumberCloud(cols[valIdx]);
+    const desc = norm(cols.filter((c, idx) => idx !== dateIdx && idx !== valIdx && idx !== tipoIdx && c.trim() !== '').join(' '));
+    if (dt && desc && Number.isFinite(val) && Math.abs(val) > 0) {
+      const tipo = explicitTipo || (isFaturaFile ? (val < 0 ? 'RECEITA' : 'DESPESA') : (val < 0 ? 'DESPESA' : 'RECEITA'));
+      itens.push({
+        data_compra: dt,
+        descricao: desc,
+        valor: +Math.abs(val).toFixed(2),
+        tipo
+      });
     }
   }
   return itens;
@@ -1495,13 +1767,14 @@ function parseLinhasFaturaCloud(texto) {
 async function lerArquivoFaturaCloud() {
   const input = document.getElementById('faturaFileCloud');
   if (!input.files.length) return;
+  state.faturaFileName = input.files[0].name || '';
   const text = await input.files[0].text();
   document.getElementById('faturaTextoCloud').value = text;
   toast('Arquivo carregado! Clique em "1. Analisar e Conciliar".');
 }
 
 async function conciliarFaturaCloud(aplicar = false) {
-  const itens = parseLinhasFaturaCloud(document.getElementById('faturaTextoCloud').value);
+  const itens = parseLinhasFaturaCloud(document.getElementById('faturaTextoCloud').value, state.faturaFileName || '');
   if (!itens.length) return toast('Nenhum item válido encontrado (use DD/MM/AAAA;DESCRICAO;VALOR ou OFX).', true);
   const res = await sbExec(sb.rpc('conciliar_importacao', {
     p_conta_id: Number(document.getElementById('faturaConta').value),
@@ -1520,7 +1793,7 @@ async function conciliarFaturaCloud(aplicar = false) {
       <span class="badge badge-blue">${res.aplicado ? 'Criados' : 'Novos a criar'}: ${res.aplicado ? r.criados : r.novos}</span>
       <span class="badge badge-amber">Divergentes (revisão): ${r.divergentes}</span>
     </div>
-    ${(res.novos || []).length ? `<div style="margin-bottom:8px;"><strong style="font-size:0.8rem;">${res.aplicado ? 'Criados agora:' : 'Novos que serão criados:'}</strong>${res.novos.map((n) => `<div class="hist-item">${fmtDate(n.data_compra)} &bull; <strong>${escHtml(n.descricao)}</strong> &bull; ${brl(n.valor)}</div>`).join('')}</div>` : ''}
+    ${(res.novos || []).length ? `<div style="margin-bottom:8px;"><strong style="font-size:0.8rem;">${res.aplicado ? 'Criados agora:' : 'Novos que serão criados:'}</strong>${res.novos.map((n) => `<div class="hist-item">${fmtDate(n.data_compra)} &bull; <span class="badge ${n.tipo === 'RECEITA' ? 'badge-green' : 'badge-red'}">${escHtml(n.tipo || 'DESPESA')}</span> <strong>${escHtml(n.descricao)}</strong> &bull; ${n.tipo === 'RECEITA' ? '+' : '-'}${brl(n.valor)}</div>`).join('')}</div>` : ''}
     ${(res.casados || []).length ? `<div style="margin-bottom:8px;"><strong style="font-size:0.8rem; color:var(--green);">Casados (já existiam — 0 duplicidade):</strong>${res.casados.slice(0, 15).map((c) => `<div class="hist-item">${fmtDate(c.data_compra)} &bull; ${escHtml(c.descricao)} &bull; ${brl(c.valor)} <small style="color:var(--muted);">= ${escHtml(c.existente_codigo)}</small></div>`).join('')}</div>` : ''}
     ${(res.divergentes || []).length ? `<div><strong style="font-size:0.8rem; color:var(--amber);">Divergentes (revisão manual):</strong>${res.divergentes.map((dv) => `<div class="hist-item">${fmtDate(dv.data_compra)} &bull; <strong>${escHtml(dv.descricao)}</strong> (${brl(dv.valor)})<br/><small style="color:var(--amber);">${escHtml(dv.motivo)} — Existente: ${fmtDate(dv.existente_data)} ${escHtml(dv.existente_descricao)} (${brl(dv.existente_valor)})</small></div>`).join('')}</div>` : ''}
   `;
@@ -1700,7 +1973,32 @@ document.getElementById('globalMonth').addEventListener('change', () => {
 initVersionWatcher();
 (async () => {
   if (initSupabaseClient()) {
+    const params = new URLSearchParams(window.location.search || '');
+    const tokenHash = params.get('token_hash');
+    const urlType = params.get('type');
+    if (tokenHash && urlType === 'recovery') {
+      _passwordRecoveryActive = true;
+      const { error } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
+      if (error) {
+        _passwordRecoveryActive = false;
+        toast('Link de recuperação inválido ou expirado. Solicite um novo link.', true);
+        voltarParaLogin();
+      } else {
+        mostrarTelaDefinirNovaSenha();
+      }
+      return;
+    }
     const { data: { session } } = await sb.auth.getSession();
+    if (_passwordRecoveryActive) {
+      if (session) {
+        mostrarTelaDefinirNovaSenha();
+      } else {
+        _passwordRecoveryActive = false;
+        toast('Sessão de recuperação expirada. Solicite um novo link.', true);
+        voltarParaLogin();
+      }
+      return;
+    }
     if (session && session.user) onAuthenticated(session.user);
   }
 })();
